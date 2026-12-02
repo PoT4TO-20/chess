@@ -409,7 +409,11 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .status.is-check .status-text em { color: #ef7d79; font-style: normal; }
 .status.is-over { border-color: rgba(217, 164, 65, 0.6); }
 
-.controls { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; }
+.controls { display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; gap: 8px; }
+.btn--icon { display: grid; place-items: center; padding: 0 10px; }
+.btn--icon .icon-off, .btn--icon.is-muted .icon-on { display: none; }
+.btn--icon.is-muted .icon-off { display: block; }
+.btn--icon.is-muted { color: var(--muted); }
 
 .btn {
   height: 38px;

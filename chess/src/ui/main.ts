@@ -22,6 +22,21 @@ import {
 } from './online';
 import { pieceUrl } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
+import { applySlides, clearSlides, queueSlide } from './slides';
+import { type SoundKind, isMuted, playSound, setMuted, unlockAudio } from './sound';
+
+/** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
+let droppedByDrag = false;
+
+/** Slide the rook too when castling (or un-castling, with `reverse`). */
+function queueMoveSlides(move: Move, reverse = false): void {
+  const slide = (a: Square, b: Square) => (reverse ? queueSlide(b, a) : queueSlide(a, b));
+  slide(move.from, move.to);
+  if (move.flag === 'castle') {
+    const kingSide = move.to > move.from;
+    slide(kingSide ? move.from + 3 : move.from - 4, kingSide ? move.from + 1 : move.from - 1);
+  }
+}
 
 const PIECE_NAME: Record<PieceType, string> = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
 const VALUE: Record<PieceType, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -48,7 +63,7 @@ const ui = {
   resultDismissed: false,
   /**
    * The color this browser plays online (null = spectating, or hotseat when
-   * `online` is null). Opponent moves arrive through commit(move, true), and
+   * `online` is null). Opponent moves arrive through commit(move, { remote: true }), and
    * premoves then fire automatically.
    */
   myColor: null as Color | null,
@@ -99,6 +114,7 @@ const moveListEl = $('#move-list');
 const movesEmptyEl = $('#moves-empty');
 const undoBtn = $<HTMLButtonElement>('[data-action="undo"]');
 const resultPrimaryBtn = $<HTMLButtonElement>('#result-primary');
+const soundBtn = $<HTMLButtonElement>('[data-action="sound"]');
 const playerTop = $('#player-top');
 const playerBottom = $('#player-bottom');
 
@@ -261,6 +277,7 @@ function render(): void {
     }
   }
   boardEl.replaceChildren(...cells);
+  applySlides((sq) => boardEl.querySelector<HTMLElement>(`[data-square="${sq}"] .piece`), squareToCell);
 
   renderPlayers(turn, over);
   renderStatus(turn, status);
@@ -273,6 +290,9 @@ function render(): void {
 
   undoBtn.disabled = !g || ui.records.length === 0 || ui.online !== null;
   undoBtn.title = ui.online ? 'Undo is off in online games' : 'Undo (Ctrl+Z)';
+  soundBtn.setAttribute('aria-pressed', String(!isMuted()));
+  soundBtn.classList.toggle('is-muted', isMuted());
+  soundBtn.title = isMuted() ? 'Sound off (M)' : 'Sound on (M)';
 }
 
 function coord(kind: 'rank' | 'file', text: string): HTMLElement {
@@ -571,6 +591,7 @@ function newGame(): void {
     constructorProblem = err;
     if (!(err instanceof NotImplementedError)) console.error(err);
   }
+  clearSlides();
   render();
 }
 
@@ -580,7 +601,11 @@ function undo(): void {
   actionErrors = [];
   try {
     g.undo();
-    ui.records.pop();
+    const undone = ui.records.pop();
+    if (undone) {
+      queueMoveSlides(undone.move, true);
+      playSound('move');
+    }
   } catch (err) {
     report(err, actionErrors);
   }
@@ -645,7 +670,8 @@ function tryMoveTo(from: Square, to: Square): boolean {
       to,
       pick: (type) => {
         const move = options.find((m) => m.promotion === type);
-        if (move) commit(move);
+        // The pawn is still drawn on its old square while the picker is open, so slide it.
+        if (move) commit(move, { animate: true });
         else render();
       },
     };
@@ -653,7 +679,7 @@ function tryMoveTo(from: Square, to: Square): boolean {
     render();
     return true;
   }
-  commit(options[0]);
+  commit(options[0], { animate: !droppedByDrag });
   return true;
 }
 
@@ -665,9 +691,10 @@ function tryPremove(from: Square, to: Square): boolean {
   const piece = board[from];
   if (!piece || !premoveTargets(board, from).includes(to)) return false;
 
-  const queue = (premove: Premove) => {
+  const queue = (premove: Premove, animate: boolean) => {
     if (!ui.premoves || ui.premoves.color !== piece.color) ui.premoves = { color: piece.color, queue: [] };
     ui.premoves.queue.push(premove);
+    if (animate) queueSlide(from, to);
     render();
     flushPremove(); // no-op unless it's already this color's turn
   };
@@ -676,10 +703,10 @@ function tryPremove(from: Square, to: Square): boolean {
   ui.selectedIsPremove = false;
   const lastRank = piece.color === 'w' ? 7 : 0;
   if (piece.type === 'p' && Math.floor(to / 8) === lastRank) {
-    ui.promotion = { to, pick: (promotion) => queue({ from, to, promotion }) };
+    ui.promotion = { to, pick: (promotion) => queue({ from, to, promotion }, true) };
     render();
   } else {
-    queue({ from, to });
+    queue({ from, to }, !droppedByDrag);
   }
   return true;
 }
@@ -706,18 +733,29 @@ function flushPremove(): void {
   if (pending.queue.length === 0) ui.premoves = null;
   const move = legalFrom(next.from).find((m) => m.to === next.to && m.promotion === next.promotion);
   if (move) {
-    commit(move);
+    commit(move, { animate: false }); // already drawn on its premove square
   } else {
     ui.premoves = null; // the position changed under it: drop the whole queue
     render();
   }
 }
 
+/** The sound for a move that was just played (check wins over capture over castle). */
+function soundFor(move: Move, after: GameStatus | null): SoundKind {
+  if (after && ((after.kind === 'playing' && after.inCheck) || after.kind === 'checkmate')) return 'check';
+  if (move.captured) return 'capture';
+  if (move.flag === 'castle') return 'castle';
+  return 'move';
+}
+
 /**
- * Play a move on the board. `remote` = it came from the server (the opponent's
- * move); otherwise it's ours, and in an online game it is sent to the server.
+ * Play a move on the board.
+ * - `remote`: it came from the server (the opponent's move); otherwise it's ours,
+ *   and in an online game it is sent to the server.
+ * - `animate`: slide the piece from its old square (off for drag-and-drop and
+ *   premoves, where the piece is already drawn on its new square).
  */
-function commit(move: Move, remote = false): void {
+function commit(move: Move, { remote = false, animate = true }: { remote?: boolean; animate?: boolean } = {}): void {
   const g = ui.game;
   if (!g) return;
   actionErrors = [];
@@ -737,6 +775,8 @@ function commit(move: Move, remote = false): void {
   const after = currentStatus();
   const ply = ui.records.length;
   ui.records.push({ move, san: toSan(move, before, after), color });
+  if (animate) queueMoveSlides(move);
+  playSound(soundFor(move, after));
 
   const s = ui.online;
   if (s && !remote) {
@@ -853,7 +893,7 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
         break;
       }
       s.moves = msg.ply + 1;
-      commit(move, true);
+      commit(move, { remote: true });
       break;
     }
 
@@ -951,6 +991,7 @@ function applyState(s: OnlineSession, state: GameState): void {
     ui.selectedIsPremove = false;
     ui.promotion = null;
     ui.premoves = null;
+    clearSlides(); // a rebuilt position appears as-is
   }
 
   ui.myColor = state.you;
@@ -1051,7 +1092,12 @@ function endPress(e: PointerEvent, cancelled: boolean): void {
 
   if (p.ghost) {
     const to = cancelled ? null : squareFromPoint(e.clientX, e.clientY);
-    if (to !== null && to !== p.sq && tryMoveTo(p.sq, to)) return;
+    droppedByDrag = true;
+    try {
+      if (to !== null && to !== p.sq && tryMoveTo(p.sq, to)) return;
+    } finally {
+      droppedByDrag = false;
+    }
     render(); // dropped somewhere invalid: piece snaps back, stays selected
     return;
   }
@@ -1077,6 +1123,9 @@ document.addEventListener('click', (e) => {
       break;
     case 'flip':
       flip();
+      break;
+    case 'sound':
+      toggleSound();
       break;
     case 'dismiss':
       ui.resultDismissed = true;
@@ -1138,6 +1187,17 @@ document.addEventListener('click', (e) => {
   }
 });
 
+function toggleSound(): void {
+  setMuted(!isMuted());
+  unlockAudio();
+  if (!isMuted()) playSound('move'); // a little confirmation tap
+  render();
+}
+
+// Browsers only allow sound after the first click or key press on the page.
+document.addEventListener('pointerdown', unlockAudio, { capture: true });
+document.addEventListener('keydown', unlockAudio, { capture: true });
+
 // Tick the running clock between server updates.
 setInterval(() => {
   if (ui.online?.running) renderClocks(ui.online);
@@ -1151,6 +1211,8 @@ document.addEventListener('keydown', (e) => {
     undo();
   } else if (e.key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     flip();
+  } else if (e.key === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    toggleSound();
   } else if (e.key === 'Escape') {
     if (ui.promotion) ui.promotion = null;
     else if (ui.premoves) clearPremoves();
