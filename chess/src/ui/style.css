@@ -56,14 +56,21 @@ button { font: inherit; color: inherit; }
 
 /* ── Layout ─────────────────────────────────────────────────────────────── */
 
+/* Side by side (board | panel) whenever the window is landscape and wide enough,
+   sized so everything fits the window's height too: the game is often shown
+   inside a smallish iframe on the portfolio site. */
 .layout {
-  --board-size: min(calc(100vh - 128px), calc(100vw - 400px), 720px);
+  --panel-w: clamp(240px, 28vw, 300px);
+  /* 112px = two player bars + gaps + padding; 52px = panel gap + padding.
+     The 200px floor keeps the board usable in very short windows (a sideways phone),
+     where the page scrolls a little instead. */
+  --board-size: max(200px, min(calc(100vh - 112px), calc(100vw - var(--panel-w) - 52px), 720px));
   min-height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 32px;
-  padding: 24px;
+  gap: 20px;
+  padding: 16px;
 }
 
 .board-column {
@@ -73,7 +80,8 @@ button { font: inherit; color: inherit; }
   gap: 10px;
 }
 
-@media (max-width: 860px) {
+/* Stacked (board above panel): narrow or portrait windows, i.e. phones. */
+@media (max-width: 499px), (max-aspect-ratio: 1/1) {
   .layout {
     --board-size: min(calc(100vw - 24px), 640px);
     flex-direction: column;
@@ -341,16 +349,24 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 /* ── Side panel ─────────────────────────────────────────────────────────── */
 
 .panel {
-  width: 300px;
+  width: var(--panel-w);
+  flex: none;
   align-self: stretch;
-  max-height: calc(var(--board-size) + 80px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto; /* scroll inside the panel rather than spill out of the window */
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding-top: 40px;
 }
-@media (max-width: 860px) {
-  .panel { padding-top: 0; max-height: none; }
+@media (max-width: 499px), (max-aspect-ratio: 1/1) {
+  .panel { padding-top: 0; max-height: none; overflow: visible; }
+}
+/* Short windows (e.g. the game embedded on a laptop screen): keep the controls in view. */
+@media (max-height: 640px) and (min-width: 500px) and (min-aspect-ratio: 1/1) {
+  .brand, .hint { display: none; }
+  .panel { padding-top: 0; gap: 12px; }
+  .moves { min-height: 80px; }
 }
 
 .brand h1 {
