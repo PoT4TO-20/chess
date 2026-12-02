@@ -73,7 +73,7 @@ The game lives at `public/games/chess/` in the demo-site repo and shows on
 `/play/chess`. Invite links point at that page (`/play/chess?game=…`).
 
 1. Deploy the game server (above) with
-   `ALLOWED_ORIGINS=https://potato-me.vercel.app,http://localhost:5173`.
+   `ALLOWED_ORIGINS=https://potato-me.com,https://potato-me.vercel.app,http://localhost:5173`.
 2. Build straight into the site (expects `../demo-site` next to this repo, or set `SITE_GAME_DIR`):
    ```powershell
    $env:VITE_SERVER_URL='wss://your-server.onrender.com'; npm run build:site
