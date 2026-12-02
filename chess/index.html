@@ -73,6 +73,16 @@
           <button type="button" class="btn btn--primary" data-action="new">New game</button>
           <button type="button" class="btn" data-action="undo" title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" class="btn" data-action="flip" title="Flip board (F)">Flip</button>
+          <button type="button" class="btn btn--icon" data-action="sound" title="Sound on (M)" aria-label="Sound" aria-pressed="true">
+            <svg class="icon-on" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z" />
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />
+            </svg>
+            <svg class="icon-off" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z" />
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 9.5l5 5m0-5l-5 5" />
+            </svg>
+          </button>
         </div>
 
         <!-- Online play (filled in by ui/online.ts) -->
@@ -123,7 +133,7 @@
           <p class="moves-empty" id="moves-empty">No moves yet.</p>
         </section>
 
-        <p class="hint">Click or drag to move &middot; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo &middot; <kbd>F</kbd> flip</p>
+        <p class="hint">Click or drag to move &middot; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo &middot; <kbd>F</kbd> flip &middot; <kbd>M</kbd> mute</p>
         <p class="credit">
           Pieces: Staunty by sadsnake1 &middot;
           <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>
