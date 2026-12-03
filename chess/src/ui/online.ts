@@ -3,11 +3,16 @@
 //  The game flow (applying moves, premoves) lives in main.ts.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import type { Account } from '../net/account';
 import type { ConnectionState, OnlineClient } from '../net/client';
-import type { Clocks, GameResult, OfferKind, TimeControl } from '../net/protocol';
+import type { Clocks, GameResult, OfferKind, Players, RatingChange, TimeControl } from '../net/protocol';
+import { SPEEDS, SPEED_NAME, type Speed, speedOf } from '../net/speed';
 import type { Color } from '../types';
 
 export interface OnlineSession {
+  rated: boolean;
+  players: Players;
+  ratingChange: RatingChange | null;
   client: OnlineClient;
   /** null until the server confirms a created game. */
   gameId: string | null;
@@ -27,14 +32,21 @@ export interface OnlineSession {
   fatal: string | null;
 }
 
-export const TIME_CONTROLS: { label: string; tc: TimeControl }[] = [
-  { label: '1 + 0 · Bullet', tc: { initialMs: 60_000, incrementMs: 0 } },
-  { label: '3 + 2 · Blitz', tc: { initialMs: 180_000, incrementMs: 2_000 } },
-  { label: '5 + 3 · Blitz', tc: { initialMs: 300_000, incrementMs: 3_000 } },
-  { label: '10 + 0 · Rapid', tc: { initialMs: 600_000, incrementMs: 0 } },
-  { label: '15 + 10 · Rapid', tc: { initialMs: 900_000, incrementMs: 10_000 } },
+/**
+ * The time controls in the "Time" menu: minutes + seconds added per move.
+ * They're grouped by speed (Bullet / Blitz / Rapid), which also decides which
+ * rating a rated game counts for: see speedOf() in src/net/speed.ts.
+ * The server accepts 15 s – 3 h starting time and up to 180 s increment
+ * (server/room.ts); anything else needs those limits changed too.
+ */
+const tc = (minutes: number, increment: number): TimeControl => ({ initialMs: minutes * 60_000, incrementMs: increment * 1000 });
+export const TIME_CONTROLS: TimeControl[] = [
+  tc(1, 0), tc(1, 1), tc(2, 1), // bullet
+  tc(3, 0), tc(3, 2), tc(5, 0), // blitz
+  tc(10, 0), tc(15, 10), tc(30, 0), // rapid
 ];
-const DEFAULT_TC = 1;
+/** Preselected in the menu: 10 + 0. */
+const DEFAULT_TC = 6;
 
 const COLOR_NAME: Record<Color, string> = { w: 'White', b: 'Black' };
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
@@ -52,21 +64,62 @@ const offerText = $('.online-offer-text');
 const controlsEl = $('.online-controls');
 const drawBtn = $<HTMLButtonElement>('[data-action="draw-offer"]');
 const resignBtn = $<HTMLButtonElement>('[data-action="resign"]');
+const ratedRow = $('.online-rated');
+const ratedBox = $<HTMLInputElement>('#online-rated');
+const accountEl = $('.online-account');
 
 tcSelect.replaceChildren(
-  ...TIME_CONTROLS.map((t, i) => {
-    const opt = document.createElement('option');
-    opt.value = String(i);
-    opt.textContent = t.label;
-    opt.selected = i === DEFAULT_TC;
-    return opt;
+  ...SPEEDS.map((speed) => {
+    const group = document.createElement('optgroup');
+    group.label = SPEED_NAME[speed];
+    TIME_CONTROLS.forEach((t, i) => {
+      if (speedOf(t) !== speed) return;
+      const opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = tcLabel(t);
+      opt.selected = i === DEFAULT_TC;
+      group.append(opt);
+    });
+    return group;
   }),
 );
 
-export function readLobbyForm(): { tc: TimeControl; color: Color | 'random' } {
-  const tc = TIME_CONTROLS[Number(tcSelect.value)]?.tc ?? TIME_CONTROLS[DEFAULT_TC].tc;
+export function readLobbyForm(): { tc: TimeControl; color: Color | 'random'; rated: boolean } {
+  const tc = TIME_CONTROLS[Number(tcSelect.value)] ?? TIME_CONTROLS[DEFAULT_TC];
   const c = colorSelect.value;
-  return { tc, color: c === 'w' || c === 'b' ? c : 'random' };
+  return { tc, color: c === 'w' || c === 'b' ? c : 'random', rated: ratedBox.checked && !ratedBox.disabled };
+}
+
+/** e.g. "812?" (the ? = provisional: not enough games yet to be sure). */
+export function ratingText(r: { r?: number; rating?: number; provisional?: boolean }): string {
+  return `${Math.round(r.r ?? r.rating ?? 0)}${r.provisional ? '?' : ''}`;
+}
+
+/** The lobby's Rated switch and "Playing as …" line. */
+export function renderAccount(account: Account): void {
+  ratedRow.hidden = account.kind === 'unavailable';
+  const signedIn = account.kind === 'signed-in';
+  ratedBox.disabled = !signedIn;
+  if (!signedIn) ratedBox.checked = false;
+  accountEl.replaceChildren();
+  if (account.kind === 'signed-in') {
+    const speed: Speed = speedOf(TIME_CONTROLS[Number(tcSelect.value)] ?? TIME_CONTROLS[DEFAULT_TC]);
+    const rating = account.ratings[speed];
+    accountEl.textContent = `Playing as ${account.name} · ${SPEED_NAME[speed]} ${rating ? ratingText(rating) : '800?'}`;
+  } else if (account.kind === 'signed-out') {
+    const link = document.createElement('a');
+    link.href = '#';
+    link.dataset.action = 'signin';
+    link.textContent = account.needsName ? 'Choose a display name' : 'Sign in';
+    accountEl.append(link, ' to play rated games.');
+  }
+}
+
+/** Open the site's sign-in page in the main window, coming back to this game afterwards. */
+export function goToSignIn(): void {
+  const host = hostWindow();
+  const back = host.location.pathname + host.location.search;
+  host.location.href = `/signin?returnTo=${encodeURIComponent(back)}`;
 }
 
 /**
@@ -190,7 +243,7 @@ function infoText(s: OnlineSession, waiting: boolean): string {
   if (s.conn === 'connecting') return s.gameId ? 'Reconnecting…' : 'Connecting to the server…';
   if (s.conn === 'closed') return 'Disconnected.';
   if (!s.gameId || !s.tc) return 'Creating game…';
-  const tc = tcLabel(s.tc);
+  const tc = `${tcLabel(s.tc)} ${SPEED_NAME[speedOf(s.tc)]} · ${s.rated ? 'Rated' : 'Casual'}`;
   if (s.you === null) return `Watching · ${tc}`;
   if (waiting) return `You play ${COLOR_NAME[s.you]} · ${tc} · waiting for your opponent to join`;
   if (opponentGone(s)) return 'Your opponent disconnected. Their clock keeps running.';

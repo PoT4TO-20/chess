@@ -483,6 +483,19 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 }
 .online-offer-actions, .online-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .btn.is-armed { background: var(--danger); border-color: var(--danger); color: #fff; }
+.online-rated { display: flex; flex-direction: column; gap: 4px; }
+.online .check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-size: 13.5px; cursor: pointer; }
+.online .check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.online .check:has(input:disabled) { color: var(--faint); cursor: default; }
+.online-account { color: var(--muted); font-size: 12.5px; }
+.online-account a { color: var(--accent); }
+
+/* ratings next to names and on the result card */
+.player-rating { color: var(--muted); font-variant-numeric: tabular-nums; }
+.player-rating:empty { display: none; }
+.result-rating { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.result-rating .up { color: #6fbf73; }
+.result-rating .down { color: #ef7d79; }
 
 .moves {
   flex: 1;

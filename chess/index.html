@@ -17,6 +17,7 @@
         <div class="player" id="player-top">
           <span class="player-dot"></span>
           <span class="player-name"></span>
+          <span class="player-rating"></span>
           <span class="captured"></span>
           <span class="advantage"></span>
           <span class="presence" hidden></span>
@@ -37,6 +38,7 @@
             <div class="result-card" role="dialog" aria-live="polite">
               <p class="result-kicker"></p>
               <h2 class="result-title"></h2>
+              <p class="result-rating" hidden></p>
               <div class="result-actions">
                 <button type="button" class="btn btn--primary" data-action="new" id="result-primary">New game</button>
                 <button type="button" class="btn btn--ghost" data-action="dismiss">View board</button>
@@ -48,6 +50,7 @@
         <div class="player" id="player-bottom">
           <span class="player-dot"></span>
           <span class="player-name"></span>
+          <span class="player-rating"></span>
           <span class="captured"></span>
           <span class="advantage"></span>
           <span class="presence" hidden></span>
@@ -100,6 +103,10 @@
                   <option value="b">Black</option>
                 </select>
               </label>
+            </div>
+            <div class="online-rated" hidden>
+              <label class="check"><input type="checkbox" id="online-rated" checked /> Rated game</label>
+              <span class="online-account"></span>
             </div>
             <button type="button" class="btn btn--primary" data-action="create-online">Create game</button>
           </div>

@@ -14,12 +14,29 @@ import { findMove, moveToUci } from '../net/uci';
 import { FILES, squareName, toSan } from './notation';
 import {
   type OnlineSession,
+  goToSignIn,
   inviteLink,
+  ratingText,
   readLobbyForm,
+  renderAccount,
   renderClocks,
   renderOnlinePanel,
   setGameInUrl,
 } from './online';
+import { type Account, fetchAccount } from '../net/account';
+import { SPEED_NAME, speedOf } from '../net/speed';
+
+/** The signed-in site account (for rated games), refreshed before creating/joining. */
+let account: Account = { kind: 'unavailable' };
+async function refreshAccount(): Promise<Account> {
+  account = await fetchAccount();
+  renderAccount(account);
+  return account;
+}
+const ticketOf = (a: Account) => (a.kind === 'signed-in' ? a.ticket : undefined);
+
+/** A player's name: their account name in online games, otherwise White/Black. */
+const nameOf = (color: Color) => ui.online?.players[color]?.name ?? COLOR_NAME[color];
 import { pieceUrl } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
 import { applySlides, clearSlides, queueSlide } from './slides';
@@ -311,7 +328,9 @@ function renderPlayers(turn: Color, over: boolean): void {
 function fillPlayer(el: HTMLElement, color: Color, turn: Color, over: boolean): void {
   el.dataset.color = color;
   el.classList.toggle('is-active', !!ui.game && !over && turn === color);
-  el.querySelector('.player-name')!.textContent = COLOR_NAME[color];
+  el.querySelector('.player-name')!.textContent = nameOf(color);
+  const info = ui.online?.players[color];
+  el.querySelector('.player-rating')!.textContent = info?.rating !== undefined ? `(${ratingText(info)})` : '';
 
   // Pieces this player has taken from the opponent, biggest first.
   const taken = ui.records
@@ -435,20 +454,22 @@ function renderMoves(): void {
 
 /** Text for a finished online game, for the status bar and the result card. */
 function describeResult(r: GameResult): { kicker: string; title: string; status: string } {
-  const winner = r.winner ? `${COLOR_NAME[r.winner]} wins` : 'Draw';
+  const winner = r.winner ? `${nameOf(r.winner)} wins` : 'Draw';
   switch (r.reason) {
     case 'checkmate':
       return { kicker: 'Checkmate', title: winner, status: `Checkmate · ${winner}` };
     case 'stalemate':
       return { kicker: 'Stalemate', title: 'Draw', status: 'Stalemate · draw' };
     case 'resign':
-      return { kicker: `${COLOR_NAME[other(r.winner!)]} resigned`, title: winner, status: `Resignation · ${winner}` };
+      return { kicker: `${nameOf(other(r.winner!))} resigned`, title: winner, status: `Resignation · ${winner}` };
     case 'timeout':
       return r.winner
-        ? { kicker: `${COLOR_NAME[other(r.winner)]} ran out of time`, title: winner, status: `Time out · ${winner}` }
+        ? { kicker: `${nameOf(other(r.winner))} ran out of time`, title: winner, status: `Time out · ${winner}` }
         : { kicker: 'Time out', title: 'Draw', status: 'Time out vs. lone king · draw' };
     case 'agreed':
       return { kicker: 'Draw', title: 'By agreement', status: 'Draw by agreement' };
+    case 'aborted':
+      return { kicker: 'Game aborted', title: 'No result', status: 'Aborted · a first move took too long' };
     default:
       return { kicker: 'Draw', title: `By ${drawReasonText(r.reason)}`, status: `Draw · ${drawReasonText(r.reason)}` };
   }
@@ -470,10 +491,42 @@ function renderResultButton(): void {
   if (!s.connected[other(s.you)]) resultPrimaryBtn.textContent = 'Opponent left';
 }
 
+/** "Rapid rating 812 → 821 (+9)" on the result card of a rated game. */
+function renderRatingChange(): void {
+  const el = resultEl.querySelector<HTMLElement>('.result-rating')!;
+  const s = ui.online;
+  el.hidden = true;
+  if (!s?.rated || !s.result || s.result.reason === 'aborted' || !s.tc) return;
+  const speed = SPEED_NAME[speedOf(s.tc)];
+  el.hidden = false;
+  if (!s.ratingChange) {
+    el.textContent = 'Updating ratings…';
+    return;
+  }
+  const show = s.you ? [s.you] : (['w', 'b'] as Color[]);
+  el.replaceChildren(
+    ...show.flatMap((c, i) => {
+      const ch = s.ratingChange![c];
+      const diff = ch.after - ch.before;
+      const delta = document.createElement('span');
+      delta.className = diff >= 0 ? 'up' : 'down';
+      delta.textContent = `${diff >= 0 ? '+' : '−'}${Math.abs(diff)}`;
+      const who = s.you ? `${speed} rating` : nameOf(c);
+      return [
+        ...(i > 0 ? [' · '] : []),
+        `${who} ${ch.before} → ${ch.after}${ch.provisional ? '?' : ''} (`,
+        delta,
+        ')',
+      ];
+    }),
+  );
+}
+
 function renderResult(status: GameStatus | null): void {
   const kicker = resultEl.querySelector('.result-kicker')!;
   const title = resultEl.querySelector('.result-title')!;
   renderResultButton();
+  renderRatingChange();
   const onlineResult = ui.online?.result;
   if (onlineResult && !ui.resultDismissed) {
     const text = describeResult(onlineResult);
@@ -829,6 +882,9 @@ function startOnline(hello: ClientMessage, gameId: string | null): void {
   const session: OnlineSession = {
     client: null!,
     gameId,
+    rated: hello.type === 'create' && hello.rated === true,
+    players: { w: null, b: null },
+    ratingChange: null,
     tc: null,
     you: null,
     moves: 0,
@@ -918,6 +974,27 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
       render();
       break;
 
+    case 'players':
+      s.players = msg.players;
+      render();
+      break;
+
+    case 'ratings':
+      s.ratingChange = msg.change;
+      for (const c of ['w', 'b'] as Color[]) {
+        const p = s.players[c];
+        if (p) s.players[c] = { ...p, rating: msg.change[c].after, provisional: msg.change[c].provisional };
+      }
+      render();
+      void refreshAccount(); // so the lobby shows your new rating
+      // Tell the portfolio page (if we're embedded in it) to refresh its ratings panel.
+      try {
+        if (window.parent !== window) window.parent.postMessage({ type: 'chess-rated' }, location.origin);
+      } catch {
+        // not embedded on our own site: nothing to tell
+      }
+      break;
+
     case 'presence':
       s.connected[msg.color] = msg.connected;
       if (msg.connected) s.seated[msg.color] = true;
@@ -961,6 +1038,10 @@ function applyState(s: OnlineSession, state: GameState): void {
   s.offers = { ...state.offers };
   s.seated = state.seated;
   s.connected = state.connected;
+  // (?? defaults: an older game server doesn't send these yet)
+  s.rated = state.rated ?? false;
+  s.players = state.players ?? { w: null, b: null };
+  s.ratingChange = state.ratingChange ?? null;
   s.moves = state.moves.length;
 
   if (state.token) saveToken(state.gameId, state.token);
@@ -1137,11 +1218,13 @@ document.addEventListener('click', (e) => {
       break;
 
     // ── Online ──
-    case 'create-online': {
-      const { tc, color } = readLobbyForm();
-      startOnline({ type: 'create', tc, color }, null);
+    case 'create-online':
+      void createOnline();
       break;
-    }
+    case 'signin':
+      e.preventDefault();
+      goToSignIn();
+      break;
     case 'copy-invite': {
       const s = ui.online;
       if (!s?.gameId) break;
@@ -1225,7 +1308,34 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+/** Create an online game; rated ones carry a fresh ticket proving who you are. */
+async function createOnline(): Promise<void> {
+  const { tc, color, rated } = readLobbyForm();
+  const createBtn = document.querySelector<HTMLButtonElement>('[data-action="create-online"]')!;
+  createBtn.disabled = true;
+  try {
+    const acct = await refreshAccount();
+    const ticket = ticketOf(acct);
+    if (rated && !ticket) {
+      actionErrors = ['Sign in on the site to play rated games.'];
+      render();
+      return;
+    }
+    startOnline({ type: 'create', tc, color, rated, ticket }, null);
+  } finally {
+    createBtn.disabled = false;
+  }
+}
+
+// Changing the time control changes which rating the lobby shows.
+document.querySelector('#online-tc')?.addEventListener('change', () => renderAccount(account));
+
 // Start: a local game, or join the online game in the link (?game=<id>).
 const linkedGame = new URLSearchParams(location.search).get('game');
 newGame();
-if (linkedGame) startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame) }, linkedGame);
+void (async () => {
+  const acct = await refreshAccount(); // also shows the Rated switch if the site has accounts
+  if (linkedGame) {
+    startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame), ticket: ticketOf(acct) }, linkedGame);
+  }
+})();
