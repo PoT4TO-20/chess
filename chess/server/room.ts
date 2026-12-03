@@ -3,7 +3,7 @@
 //  send() method, so this file can be unit tested without a network.
 //
 //  The server is the authority: it runs the real engine, validates every move,
-//  keeps the clocks and decides when (and how) a game ends.
+//  keeps the clocks, decides when (and how) a game ends, and rates rated games.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { randomBytes } from 'node:crypto';
@@ -15,10 +15,24 @@ import type {
   GameResult,
   GameState,
   OfferKind,
+  Players,
+  RatingChange,
   ServerMessage,
   TimeControl,
 } from '../src/net/protocol';
 import type { Color } from '../src/types';
+import {
+  type HistoryEntry,
+  type PlayerRecord,
+  type RatingStore,
+  type Speed,
+  freshRecord,
+  isProvisional,
+  memoryStore,
+  rateGame,
+  speedOf,
+} from './ratings';
+import { type Identity, verifyTicket } from './tickets';
 
 export interface Conn {
   send(msg: ServerMessage): void;
@@ -27,13 +41,20 @@ export interface Conn {
 interface Seat {
   token: string;
   conns: Set<Conn>;
+  /** The signed-in player in this seat (from their ticket), if any. */
+  who: Identity | null;
+  /** Their rating in this game's speed, for display (rated games only). */
+  rating: { r: number; provisional: boolean } | null;
 }
 
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
+const COLORS: Color[] = ['w', 'b'];
 const newId = (bytes: number) => randomBytes(bytes).toString('base64url');
 
 /** Rooms with nobody connected are removed after this long without activity. */
 export const IDLE_MS = 60 * 60 * 1000;
+/** Once both players are seated, each side must make its first move within this time. */
+export const ABORT_MS = 30_000;
 
 const MIN_INITIAL_MS = 15_000;
 const MAX_INITIAL_MS = 3 * 60 * 60 * 1000;
@@ -48,46 +69,64 @@ export class Room {
   private running: Color | null = null;
   private turnStartedAt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private abortTimer: ReturnType<typeof setTimeout> | null = null;
   private offers: Partial<Record<OfferKind, Color>> = {};
+  private ratingChange: RatingChange | null = null;
+  readonly speed: Speed;
   result: GameResult | null = null;
   lastActivity = Date.now();
+  /** Resolves when a finished rated game's ratings are saved (for tests). */
+  ratingDone: Promise<void> | null = null;
 
   constructor(
     readonly id: string,
     readonly tc: TimeControl,
     private lobby: Lobby,
+    readonly rated = false,
   ) {
     this.clocks = { w: tc.initialMs, b: tc.initialMs };
+    this.speed = speedOf(tc);
   }
 
   // ── Seats & connections ──────────────────────────────────────────────────
 
-  /** Reserve a seat and return its token. */
-  addSeat(color: Color): string {
+  /** Reserve a seat (optionally for a signed-in player) and return its token. */
+  addSeat(color: Color, who: Identity | null = null): string {
     const token = newId(16);
-    this.seats[color] = { token, conns: new Set() };
+    this.seats[color] = { token, conns: new Set(), who, rating: null };
+    if (this.rated && who) void this.loadRating(color);
+    this.armAbort();
     return token;
   }
 
   colorOf(conn: Conn): Color | null {
-    for (const c of ['w', 'b'] as Color[]) if (this.seats[c]?.conns.has(conn)) return c;
+    for (const c of COLORS) if (this.seats[c]?.conns.has(conn)) return c;
     return null;
   }
 
   hasConnections(): boolean {
-    return this.spectators.size > 0 || (['w', 'b'] as Color[]).some((c) => (this.seats[c]?.conns.size ?? 0) > 0);
+    return this.spectators.size > 0 || COLORS.some((c) => (this.seats[c]?.conns.size ?? 0) > 0);
   }
 
   /**
    * Connect someone to this room. A matching token reclaims that seat (reconnect),
-   * otherwise they take an empty seat, otherwise they watch.
+   * otherwise they take an empty seat, otherwise they watch. Rated games only seat
+   * signed-in players (`who`), and never the same account twice.
    */
-  attach(conn: Conn, token?: string): void {
+  attach(conn: Conn, token?: string, who: Identity | null = null): void {
     this.lastActivity = Date.now();
-    let color = (['w', 'b'] as Color[]).find((c) => token && this.seats[c]?.token === token) ?? null;
+    let color = COLORS.find((c) => token && this.seats[c]?.token === token) ?? null;
     if (!color) {
-      color = (['w', 'b'] as Color[]).find((c) => this.seats[c] === null) ?? null;
-      if (color) this.addSeat(color);
+      const empty = COLORS.find((c) => this.seats[c] === null) ?? null;
+      const taken = empty ? this.seats[other(empty)] : null;
+      if (empty && this.rated && !who) {
+        conn.send({ type: 'error', message: 'Sign in on the site to play rated games. You can watch this one.' });
+      } else if (empty && this.rated && who && taken?.who?.uid === who.uid) {
+        conn.send({ type: 'error', message: "That's your own game: send the link to someone else." });
+      } else if (empty) {
+        this.addSeat(empty, who);
+        color = empty;
+      }
     }
 
     if (color) {
@@ -112,6 +151,14 @@ export class Room {
     if (seat.conns.size === 0) this.broadcast({ type: 'presence', color, connected: false });
   }
 
+  players(): Players {
+    const info = (seat: Seat | null) =>
+      seat?.who
+        ? { name: seat.who.name, ...(seat.rating ? { rating: Math.round(seat.rating.r), provisional: seat.rating.provisional } : {}) }
+        : null;
+    return { w: info(this.seats.w), b: info(this.seats.b) };
+  }
+
   snapshot(you: Color | null): GameState {
     return {
       gameId: this.id,
@@ -128,12 +175,29 @@ export class Room {
         w: (this.seats.w?.conns.size ?? 0) > 0,
         b: (this.seats.b?.conns.size ?? 0) > 0,
       },
+      rated: this.rated,
+      players: this.players(),
+      ratingChange: this.ratingChange,
     };
   }
 
   private broadcast(msg: ServerMessage): void {
-    for (const c of ['w', 'b'] as Color[]) this.seats[c]?.conns.forEach((conn) => conn.send(msg));
+    for (const c of COLORS) this.seats[c]?.conns.forEach((conn) => conn.send(msg));
     this.spectators.forEach((conn) => conn.send(msg));
+  }
+
+  /** Look up a seated player's rating for display, then tell everyone. */
+  private async loadRating(color: Color): Promise<void> {
+    const seat = this.seats[color];
+    if (!seat?.who) return;
+    try {
+      const rec = (await this.lobby.store.get(seat.who.uid, this.speed)) ?? freshRecord();
+      if (this.seats[color] !== seat) return;
+      seat.rating = { r: rec.r, provisional: isProvisional(rec) };
+      this.broadcast({ type: 'players', players: this.players() });
+    } catch (err) {
+      console.error('Loading a rating failed', err);
+    }
   }
 
   // ── Clocks ───────────────────────────────────────────────────────────────
@@ -155,6 +219,19 @@ export class Room {
   private clearTimer(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+  }
+
+  /**
+   * Clocks don't run until both sides have moved, so a player who never makes a
+   * first move would hang the game forever: abort it instead (no result, unrated).
+   */
+  private armAbort(): void {
+    if (this.abortTimer) clearTimeout(this.abortTimer);
+    this.abortTimer = null;
+    if (this.result || this.moves.length >= 2 || !this.seats.w || !this.seats.b) return;
+    this.abortTimer = setTimeout(() => {
+      if (!this.result && this.moves.length < 2) this.end({ winner: null, reason: 'aborted' });
+    }, ABORT_MS);
   }
 
   /** `color` ran out of time. They lose, unless the opponent has only a king left. */
@@ -197,6 +274,7 @@ export class Room {
     this.engine.makeMove(move);
     this.moves.push(uci);
     this.lastActivity = now;
+    this.armAbort(); // restarts for the other side's first move, or stops after two moves
     if (this.offers.draw && this.offers.draw !== color) {
       // Moving instead of answering declines the opponent's draw offer.
       delete this.offers.draw;
@@ -217,7 +295,8 @@ export class Room {
 
   resign(color: Color): string | null {
     if (this.result) return 'The game is over';
-    this.end({ winner: other(color), reason: 'resign' });
+    // Resigning before both sides have moved just calls the game off.
+    this.end(this.moves.length < 2 ? { winner: null, reason: 'aborted' } : { winner: other(color), reason: 'resign' });
     return null;
   }
 
@@ -258,12 +337,12 @@ export class Room {
     if (this.offers.rematch !== other(color)) return 'There is no rematch offer to accept';
     delete this.offers.rematch;
 
-    // Same time control, colors swapped.
-    const next = this.lobby.createRoom(this.tc);
-    for (const old of ['w', 'b'] as Color[]) {
+    // Same time control and rated/casual, same players, colors swapped.
+    const next = this.lobby.createRoom(this.tc, this.rated);
+    for (const old of COLORS) {
       const seat = this.seats[old];
       if (!seat) continue;
-      const token = next.addSeat(other(old));
+      const token = next.addSeat(other(old), seat.who);
       seat.conns.forEach((conn) => conn.send({ type: 'rematch', gameId: next.id, token }));
     }
     return null;
@@ -271,6 +350,8 @@ export class Room {
 
   private end(result: GameResult): void {
     this.clearTimer();
+    if (this.abortTimer) clearTimeout(this.abortTimer);
+    this.abortTimer = null;
     if (this.running) this.clocks = this.currentClocks();
     this.running = null;
     this.result = result;
@@ -280,23 +361,88 @@ export class Room {
     }
     this.lastActivity = Date.now();
     this.broadcast({ type: 'over', result, clocks: { ...this.clocks } });
+    if (this.rated && result.reason !== 'aborted' && this.moves.length >= 2) this.ratingDone = this.rate(result);
+  }
+
+  /** Update both players' ratings, save them with a history entry each, and announce the change. */
+  private async rate(result: GameResult): Promise<void> {
+    const w = this.seats.w?.who;
+    const b = this.seats.b?.who;
+    if (!w || !b || w.uid === b.uid) return;
+    const store = this.lobby.store;
+    try {
+      const [recW, recB] = await Promise.all([store.get(w.uid, this.speed), store.get(b.uid, this.speed)]);
+      const before = { w: recW ?? freshRecord(), b: recB ?? freshRecord() };
+      const score = result.winner === 'w' ? 1 : result.winner === 'b' ? 0 : 0.5;
+      const now = Date.now();
+      const out = rateGame(before.w, before.b, score, now);
+      const after: Record<Color, PlayerRecord> = { w: out.white, b: out.black };
+
+      const entry = (color: Color): HistoryEntry => {
+        const opp = color === 'w' ? b : w;
+        return {
+          at: now,
+          speed: this.speed,
+          gameId: this.id,
+          color,
+          oppUid: opp.uid,
+          oppName: opp.name,
+          result: result.winner === null ? 'draw' : result.winner === color ? 'win' : 'loss',
+          reason: result.reason,
+          before: Math.round(before[color].r),
+          after: Math.round(after[color].r),
+          tc: this.tc,
+        };
+      };
+      await store.save(w.uid, this.speed, after.w, entry('w'));
+      await store.save(b.uid, this.speed, after.b, entry('b'));
+
+      const change = (c: Color) => ({
+        before: Math.round(before[c].r),
+        after: Math.round(after[c].r),
+        provisional: isProvisional(after[c]),
+      });
+      this.ratingChange = { w: change('w'), b: change('b') };
+      for (const c of COLORS) {
+        const seat = this.seats[c];
+        if (seat) seat.rating = { r: after[c].r, provisional: isProvisional(after[c]) };
+      }
+      this.broadcast({ type: 'ratings', change: this.ratingChange });
+    } catch (err) {
+      console.error(`Saving ratings for game ${this.id} failed`, err);
+    }
   }
 
   dispose(): void {
     this.clearTimer();
+    if (this.abortTimer) clearTimeout(this.abortTimer);
   }
 }
 
 // ── Lobby: all rooms, and which room each connection is in ─────────────────
 
+export interface LobbyOptions {
+  /** Where ratings live (default: memory, lost on restart). */
+  store?: RatingStore;
+  /** Shared with the website, to check chess tickets. Without it, rated games are off. */
+  ticketSecret?: string;
+}
+
 export class Lobby {
   readonly rooms = new Map<string, Room>();
   private where = new Map<Conn, Room>();
+  readonly store: RatingStore;
+  private ticketSecret: string | undefined;
 
-  createRoom(tc: TimeControl): Room {
+  constructor(opts: LobbyOptions = {}) {
+    this.store = opts.store ?? memoryStore();
+    this.ticketSecret = opts.ticketSecret;
+  }
+
+  createRoom(tc: TimeControl, rated = false): Room {
     let id = newId(6);
     while (this.rooms.has(id)) id = newId(6);
-    const room = new Room(id, tc, this);
+    const room = new Room(id, tc, this, rated);
     this.rooms.set(id, room);
     return room;
   }
@@ -306,17 +452,22 @@ export class Lobby {
       case 'create': {
         const tc = validTimeControl(msg.tc);
         if (!tc) return conn.send({ type: 'error', message: 'Invalid time control' });
+        const who = verifyTicket(msg.ticket, this.ticketSecret);
+        const rated = msg.rated === true;
+        if (rated && !this.ticketSecret) return conn.send({ type: 'error', message: "Rated games aren't available right now." });
+        if (rated && !who) return conn.send({ type: 'error', message: 'Sign in on the site to play rated games.' });
         const color: Color =
           msg.color === 'w' || msg.color === 'b' ? msg.color : Math.random() < 0.5 ? 'w' : 'b';
-        const room = this.createRoom(tc);
-        const token = room.addSeat(color);
-        this.enter(conn, room, token);
+        const room = this.createRoom(tc, rated);
+        const token = room.addSeat(color, who);
+        this.enter(conn, room, token, who);
         return;
       }
       case 'join': {
         const room = typeof msg.gameId === 'string' ? this.rooms.get(msg.gameId) : undefined;
         if (!room) return conn.send({ type: 'error', message: 'Game not found', fatal: true });
-        this.enter(conn, room, typeof msg.token === 'string' ? msg.token : undefined);
+        const who = verifyTicket(msg.ticket, this.ticketSecret);
+        this.enter(conn, room, typeof msg.token === 'string' ? msg.token : undefined, who);
         return;
       }
     }
@@ -373,10 +524,10 @@ export class Lobby {
     }
   }
 
-  private enter(conn: Conn, room: Room, token?: string): void {
+  private enter(conn: Conn, room: Room, token?: string, who: Identity | null = null): void {
     this.disconnect(conn); // leave any previous room
     this.where.set(conn, room);
-    room.attach(conn, token);
+    room.attach(conn, token, who);
   }
 }
 

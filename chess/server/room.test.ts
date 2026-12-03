@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Game } from '../src/game';
 import type { ClientMessage, ServerMessage } from '../src/net/protocol';
-import { type Conn, IDLE_MS, Lobby } from './room';
+import { memoryStore } from './ratings';
+import { ABORT_MS, type Conn, IDLE_MS, Lobby } from './room';
+import { signTicket } from './tickets';
 
 /** A fake connection that records everything the server sends it. */
 class FakeConn implements Conn {
@@ -158,9 +160,25 @@ describe('clocks', () => {
 
 describe('resign, draws, rematch', () => {
   it('resigning loses', () => {
-    const { white, black, send } = setup();
+    const { white, black, send, play } = setup();
+    play('e2e4', 'e7e5');
     send(black, { type: 'resign' });
     expect(white.last('over').result).toEqual({ winner: 'w', reason: 'resign' });
+  });
+
+  it('resigning before both sides have moved aborts the game', () => {
+    const { white, send } = setup();
+    send(white, { type: 'resign' });
+    expect(white.last('over').result).toEqual({ winner: null, reason: 'aborted' });
+  });
+
+  it('a game is aborted if nobody makes the first move', () => {
+    const { white, play } = setup();
+    vi.advanceTimersByTime(ABORT_MS - 1);
+    expect(white.has('over')).toBe(false);
+    play('e2e4'); // white moved: now black has ABORT_MS
+    vi.advanceTimersByTime(ABORT_MS + 1);
+    expect(white.last('over').result).toEqual({ winner: null, reason: 'aborted' });
   });
 
   it('draw offer can be accepted', () => {
@@ -210,5 +228,116 @@ describe('cleanup', () => {
     expect(lobby.rooms.size).toBe(1);
     lobby.sweep(Date.now() + IDLE_MS + 1);
     expect(lobby.rooms.size).toBe(0);
+  });
+});
+
+describe('rated games', () => {
+  const SECRET = 'test-secret';
+  const ticket = (uid: string, name: string) => signTicket(SECRET, { uid, name }, Date.now() / 1000 + 600);
+  const BLITZ = { initialMs: 180_000, incrementMs: 2_000 };
+
+  function ratedSetup() {
+    const store = memoryStore();
+    const lobby = new Lobby({ store, ticketSecret: SECRET });
+    const alice = new FakeConn();
+    const bob = new FakeConn();
+    lobby.handle(alice, { type: 'create', tc: BLITZ, color: 'w', rated: true, ticket: ticket('ua', 'Alice') });
+    const { gameId } = alice.last('state');
+    lobby.handle(bob, { type: 'join', gameId, ticket: ticket('ub', 'Bob') });
+    const room = lobby.rooms.get(gameId)!;
+    let ply = 0;
+    const play = (...ucis: string[]) => {
+      for (const uci of ucis) lobby.handle(ply % 2 === 0 ? alice : bob, { type: 'move', uci, ply: ply++ });
+    };
+    return { store, lobby, alice, bob, gameId, room, play };
+  }
+
+  it('needs a valid ticket to create', () => {
+    const lobby = new Lobby({ ticketSecret: SECRET });
+    const c = new FakeConn();
+    lobby.handle(c, { type: 'create', tc: BLITZ, color: 'w', rated: true });
+    expect(c.last('error').message).toMatch(/Sign in/);
+    lobby.handle(c, { type: 'create', tc: BLITZ, color: 'w', rated: true, ticket: 'forged.ticket' });
+    expect(lobby.rooms.size).toBe(0);
+  });
+
+  it('is off when the server has no ticket secret', () => {
+    const lobby = new Lobby();
+    const c = new FakeConn();
+    lobby.handle(c, { type: 'create', tc: BLITZ, color: 'w', rated: true, ticket: ticket('ua', 'Alice') });
+    expect(c.last('error').message).toMatch(/aren't available/);
+  });
+
+  it('shows both players with their starting rating', async () => {
+    const { bob } = ratedSetup();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bob.last('players').players).toEqual({
+      w: { name: 'Alice', rating: 800, provisional: true },
+      b: { name: 'Bob', rating: 800, provisional: true },
+    });
+    expect(bob.last('state')).toMatchObject({ rated: true });
+  });
+
+  it('signed-out players and the same account can only watch', () => {
+    const { lobby, gameId } = (() => {
+      const lobby = new Lobby({ ticketSecret: SECRET });
+      const alice = new FakeConn();
+      lobby.handle(alice, { type: 'create', tc: BLITZ, color: 'w', rated: true, ticket: ticket('ua', 'Alice') });
+      return { lobby, gameId: alice.last('state').gameId };
+    })();
+    const guest = new FakeConn();
+    lobby.handle(guest, { type: 'join', gameId });
+    expect(guest.last('state').you).toBeNull();
+    expect(guest.last('error').message).toMatch(/Sign in/);
+
+    const aliceAgain = new FakeConn();
+    lobby.handle(aliceAgain, { type: 'join', gameId, ticket: ticket('ua', 'Alice') });
+    expect(aliceAgain.last('state').you).toBeNull();
+    expect(aliceAgain.last('error').message).toMatch(/your own game/);
+  });
+
+  it('a finished game updates both ratings and their history', async () => {
+    const { store, alice, bob, room, play } = ratedSetup();
+    play('f2f3', 'e7e5', 'g2g4', 'd8h4'); // Bob mates
+    await room.ratingDone;
+    const change = alice.last('ratings').change;
+    expect(change.b.after).toBeGreaterThan(800);
+    expect(change.w.after).toBeLessThan(800);
+    expect(bob.last('ratings').change).toEqual(change);
+    expect((await store.get('ub', 'blitz'))?.wins).toBe(1);
+    expect(store.history.get('ua')?.[0]).toMatchObject({ result: 'loss', oppName: 'Bob', reason: 'checkmate', speed: 'blitz' });
+    expect(room.snapshot('w').ratingChange).toEqual(change);
+  });
+
+  it('aborted and casual games are not rated', async () => {
+    const { store, room, play } = ratedSetup();
+    play('e2e4');
+    vi.advanceTimersByTime(ABORT_MS + 1);
+    expect(room.result?.reason).toBe('aborted');
+    expect(room.ratingDone).toBeNull();
+    expect(await store.get('ua', 'blitz')).toBeNull();
+
+    const casualStore = memoryStore();
+    const lobby = new Lobby({ store: casualStore, ticketSecret: SECRET });
+    const a = new FakeConn();
+    const b = new FakeConn();
+    lobby.handle(a, { type: 'create', tc: BLITZ, color: 'w', ticket: ticket('ua', 'Alice') });
+    lobby.handle(b, { type: 'join', gameId: a.last('state').gameId, ticket: ticket('ub', 'Bob') });
+    const moves = ['f2f3', 'e7e5', 'g2g4', 'd8h4'];
+    moves.forEach((uci, ply) => lobby.handle(ply % 2 ? b : a, { type: 'move', uci, ply }));
+    expect(a.last('over').result.reason).toBe('checkmate');
+    expect(casualStore.records.size).toBe(0);
+    expect(a.last('state').players.w).toEqual({ name: 'Alice' }); // casual: name only
+  });
+
+  it('a rematch is rated too, with the same players', async () => {
+    const { lobby, alice, bob, play } = ratedSetup();
+    play('f2f3', 'e7e5', 'g2g4', 'd8h4');
+    lobby.handle(alice, { type: 'rematch-offer' });
+    lobby.handle(bob, { type: 'rematch-accept' });
+    const next = lobby.rooms.get(alice.last('rematch').gameId)!;
+    expect(next.rated).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(next.players()).toMatchObject({ w: { name: 'Bob' }, b: { name: 'Alice' } });
   });
 });

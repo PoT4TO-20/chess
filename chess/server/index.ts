@@ -7,11 +7,17 @@
 //    PORT             port to listen on (default 8080)
 //    ALLOWED_ORIGINS  comma-separated list of page origins allowed to connect,
 //                     e.g. "https://example.com". Unset = allow any origin (dev only!).
+//    CHESS_TICKET_SECRET  shared with the website; checks who's playing. Unset = no rated games.
+//    KV_REST_API_URL + KV_REST_API_TOKEN  (or UPSTASH_REDIS_REST_URL/_TOKEN): the Upstash
+//                     Redis where ratings are kept (the website's database). Unset = ratings
+//                     kept in memory, lost on restart (fine for local development).
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { createServer } from 'node:http';
+import { Redis } from '@upstash/redis';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMessage, ServerMessage } from '../src/net/protocol';
+import { type RatingStore, memoryStore, redisStore } from './ratings';
 import { type Conn, Lobby } from './room';
 
 const PORT = Number(process.env.PORT) || 8080;
@@ -20,8 +26,16 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
   .map((s) => s.trim())
   .filter(Boolean);
 const MAX_MESSAGE_BYTES = 4096;
+const TICKET_SECRET = process.env.CHESS_TICKET_SECRET || undefined;
+const REDIS_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+const REDIS_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 
-const lobby = new Lobby();
+const store: RatingStore =
+  REDIS_URL && REDIS_TOKEN
+    ? redisStore(new Redis({ url: REDIS_URL, token: REDIS_TOKEN, automaticDeserialization: false }))
+    : memoryStore();
+
+const lobby = new Lobby({ store, ticketSecret: TICKET_SECRET });
 
 const http = createServer((req, res) => {
   if (req.url === '/health') {
@@ -96,4 +110,6 @@ wss.on('close', () => {
 http.listen(PORT, () => {
   console.log(`Chess server listening on ws://localhost:${PORT}`);
   if (ALLOWED_ORIGINS.length === 0) console.log('ALLOWED_ORIGINS is not set: accepting any origin (fine for local dev).');
+  console.log(TICKET_SECRET ? 'Rated games: on.' : 'CHESS_TICKET_SECRET is not set: rated games are off.');
+  console.log(REDIS_URL && REDIS_TOKEN ? 'Ratings: saved in Upstash Redis.' : 'Ratings: kept in memory (no Redis configured).');
 });
