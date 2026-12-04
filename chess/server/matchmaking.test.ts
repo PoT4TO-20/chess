@@ -154,6 +154,24 @@ describe('rated Tetris', () => {
   });
 });
 
+describe('rated win streaks', () => {
+  it('count rated wins in a row per pool, and a loss starts over', async () => {
+    const { rateMatch } = await import('./arcade-ratings');
+    const store = memoryArcadeStore();
+    const ann = { uid: 'ua', name: 'Ann' };
+    const bob = { uid: 'ub', name: 'Bob' };
+    await rateMatch(store, 'tetris-battle', 'm1', [ann, bob], 0, 'topout');
+    await rateMatch(store, 'tetris-battle', 'm2', [bob, ann], 1, 'topout');
+    let rec = store.records.get('rating:tetris-battle:player:ua');
+    expect([rec?.streak, rec?.bestStreak]).toEqual([2, 2]);
+    expect(store.records.get('rating:tetris-battle:player:ub')?.streak).toBe(0);
+    await rateMatch(store, 'tetris-battle', 'm3', [ann, bob], 1, 'topout');
+    rec = store.records.get('rating:tetris-battle:player:ua');
+    expect([rec?.streak, rec?.bestStreak]).toEqual([0, 2]);
+    expect(store.records.get('rating:tetris-race:player:ua')).toBeUndefined(); // Race is separate
+  });
+});
+
 describe('rated Minesweeper', () => {
   type M = SweepServerMessage;
 

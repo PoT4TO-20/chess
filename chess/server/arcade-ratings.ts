@@ -28,10 +28,21 @@ export interface ArcadeHistoryEntry {
   after: number;
 }
 
+/**
+ * An arcade rating record: the chess one plus win streaks (rated matches only;
+ * the site shows them on the account page). Older records have no streak fields.
+ */
+export interface ArcadeRecord extends PlayerRecord {
+  /** Rated wins in a row right now. */
+  streak?: number;
+  /** The longest run of rated wins. */
+  bestStreak?: number;
+}
+
 export interface ArcadeStore {
-  get(uid: string, pool: Pool): Promise<PlayerRecord | null>;
+  get(uid: string, pool: Pool): Promise<ArcadeRecord | null>;
   /** Save a player's new record, update the leaderboard and add a history entry. */
-  save(uid: string, pool: Pool, rec: PlayerRecord, entry: ArcadeHistoryEntry): Promise<void>;
+  save(uid: string, pool: Pool, rec: ArcadeRecord, entry: ArcadeHistoryEntry): Promise<void>;
 }
 
 /** A seat's rating as shown next to the name. */
@@ -54,7 +65,7 @@ const historyKey = (uid: string) => `rating:history:${uid}`;
 
 /** For local development and tests: lost when the server restarts. */
 export function memoryArcadeStore() {
-  const records = new Map<string, PlayerRecord>();
+  const records = new Map<string, ArcadeRecord>();
   const history = new Map<string, ArcadeHistoryEntry[]>();
   const boards = new Map<Pool, Map<string, number>>();
   return {
@@ -64,7 +75,7 @@ export function memoryArcadeStore() {
     async get(uid: string, pool: Pool) {
       return records.get(playerKey(pool, uid)) ?? null;
     },
-    async save(uid: string, pool: Pool, rec: PlayerRecord, entry: ArcadeHistoryEntry) {
+    async save(uid: string, pool: Pool, rec: ArcadeRecord, entry: ArcadeHistoryEntry) {
       records.set(playerKey(pool, uid), rec);
       history.set(uid, [entry, ...(history.get(uid) ?? [])].slice(0, HISTORY_LIMIT));
       const board = boards.get(pool) ?? new Map<string, number>();
@@ -81,7 +92,7 @@ export function redisArcadeStore(redis: RedisLike): ArcadeStore {
       const raw = await redis.get(playerKey(pool, uid));
       if (typeof raw !== 'string' || !raw) return null;
       try {
-        return { ...freshRecord(), ...(JSON.parse(raw) as Partial<PlayerRecord>) };
+        return { ...freshRecord(), ...(JSON.parse(raw) as Partial<ArcadeRecord>) };
       } catch {
         return null;
       }
@@ -97,7 +108,7 @@ export function redisArcadeStore(redis: RedisLike): ArcadeStore {
 }
 
 /** A player's current rating for display (a new player gets the starting one). */
-export async function ratingOf(store: ArcadeStore, uid: string, pool: Pool): Promise<PlayerRecord> {
+export async function ratingOf(store: ArcadeStore, uid: string, pool: Pool): Promise<ArcadeRecord> {
   return (await store.get(uid, pool)) ?? freshRecord();
 }
 
@@ -113,11 +124,16 @@ export async function rateMatch(
   winner: 0 | 1,
   reason: string,
   now = Date.now(),
-): Promise<{ change: [RatingChangeShown, RatingChangeShown]; after: [PlayerRecord, PlayerRecord] }> {
+): Promise<{ change: [RatingChangeShown, RatingChangeShown]; after: [ArcadeRecord, ArcadeRecord] }> {
   const [a, b] = players;
-  const before: [PlayerRecord, PlayerRecord] = [await ratingOf(store, a.uid, pool), await ratingOf(store, b.uid, pool)];
+  const before: [ArcadeRecord, ArcadeRecord] = [await ratingOf(store, a.uid, pool), await ratingOf(store, b.uid, pool)];
   const out = rateGame(before[0], before[1], winner === 0 ? 1 : 0, now);
-  const after: [PlayerRecord, PlayerRecord] = [out.white, out.black];
+  // win streaks: the winner's grows, the loser's starts over
+  const withStreak = (seat: 0 | 1, rec: PlayerRecord): ArcadeRecord => {
+    const streak = winner === seat ? (before[seat].streak ?? 0) + 1 : 0;
+    return { ...rec, streak, bestStreak: Math.max(before[seat].bestStreak ?? 0, streak) };
+  };
+  const after: [ArcadeRecord, ArcadeRecord] = [withStreak(0, out.white), withStreak(1, out.black)];
   const entry = (seat: 0 | 1): ArcadeHistoryEntry => {
     const opp = players[seat === 0 ? 1 : 0];
     return {
