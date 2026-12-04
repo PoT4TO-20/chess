@@ -65,6 +65,16 @@
           <p>engine written in TypeScript</p>
         </header>
 
+        <!-- Practice: what to do (filled in by ui/main.ts) -->
+        <div id="practice" class="practice" hidden aria-live="polite">
+          <p class="practice-step"></p>
+          <p class="practice-text"></p>
+          <div class="practice-actions">
+            <button type="button" class="btn btn--primary" data-action="practice-exit" hidden>Play a game</button>
+            <button type="button" class="btn btn--ghost" data-action="practice-skip">Skip practice</button>
+          </div>
+        </div>
+
         <div id="notice" class="notice" role="status" hidden></div>
 
         <div id="status" class="status">
@@ -87,6 +97,7 @@
             </svg>
           </button>
         </div>
+        <button type="button" class="btn btn--ghost practice-btn" data-action="practice">🎓 Practice: learn the moves</button>
 
         <!-- Online play (filled in by ui/online.ts) -->
         <section class="online" aria-label="Online play">
@@ -140,7 +151,14 @@
           <p class="moves-empty" id="moves-empty">No moves yet.</p>
         </section>
 
-        <p class="hint">Click or drag to move &middot; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo &middot; <kbd>F</kbd> flip &middot; <kbd>M</kbd> mute</p>
+        <p class="hint" id="hint">Click or drag to move</p>
+        <details class="keys">
+          <summary>Change keys</summary>
+          <p class="keys-note">Click a key, then press the new one (<kbd>Esc</kbd> cancels). <kbd>Ctrl</kbd>+<kbd>Z</kbd> always undoes.</p>
+          <div id="binds"></div>
+          <p class="keys-note" id="bind-note"></p>
+          <button type="button" class="btn btn--ghost" data-action="keys-reset">Reset keys</button>
+        </details>
         <p class="credit">
           Pieces: Staunty by sadsnake1 &middot;
           <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>
