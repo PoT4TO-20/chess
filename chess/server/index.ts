@@ -1,5 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Websocket server for online games.
+//  Websocket server for online games: chess, and Tetris 1v1 (server/tetris.ts;
+//  its messages start with "t-").
 //
 //    npm run server   (dev, restarts on save)     npm start   (production)
 //
@@ -19,6 +20,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMessage, ServerMessage } from '../src/net/protocol';
 import { type RatingStore, memoryStore, redisStore } from './ratings';
 import { type Conn, Lobby } from './room';
+import { type TetrisClientMessage, type TetrisConn, TetrisLobby, type TetrisServerMessage } from './tetris';
 
 const PORT = Number(process.env.PORT) || 8080;
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
@@ -36,11 +38,12 @@ const store: RatingStore =
     : memoryStore();
 
 const lobby = new Lobby({ store, ticketSecret: TICKET_SECRET });
+const tetris = new TetrisLobby(TICKET_SECRET);
 
 const http = createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain' });
-    res.end(`ok ${lobby.rooms.size} games`);
+    res.end(`ok ${lobby.rooms.size} games, ${tetris.rooms.size} tetris matches`);
     return;
   }
   res.writeHead(404, { 'content-type': 'text/plain' });
@@ -59,8 +62,8 @@ wss.on('connection', (ws) => {
   alive.set(ws, true);
   ws.on('pong', () => alive.set(ws, true));
 
-  const conn: Conn = {
-    send(msg: ServerMessage) {
+  const conn: Conn & TetrisConn = {
+    send(msg: ServerMessage | TetrisServerMessage) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     },
   };
@@ -78,14 +81,18 @@ wss.on('connection', (ws) => {
       return;
     }
     try {
-      lobby.handle(conn, msg);
+      if (msg.type.startsWith('t-')) tetris.handle(conn, msg as unknown as TetrisClientMessage);
+      else lobby.handle(conn, msg);
     } catch (err) {
       console.error('Error handling', msg, err);
       conn.send({ type: 'error', message: 'Server error' });
     }
   });
 
-  ws.on('close', () => lobby.disconnect(conn));
+  ws.on('close', () => {
+    lobby.disconnect(conn);
+    tetris.disconnect(conn);
+  });
 });
 
 // Drop connections that stopped answering pings (closed laptops, dead Wi-Fi...).
@@ -100,7 +107,10 @@ const heartbeat = setInterval(() => {
   }
 }, 30_000);
 
-const sweeper = setInterval(() => lobby.sweep(), 10 * 60_000);
+const sweeper = setInterval(() => {
+  lobby.sweep();
+  tetris.sweep();
+}, 10 * 60_000);
 
 wss.on('close', () => {
   clearInterval(heartbeat);
