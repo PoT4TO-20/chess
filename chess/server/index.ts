@@ -1,6 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Websocket server for online games: chess, and Tetris 1v1 (server/tetris.ts;
-//  its messages start with "t-").
+//  Websocket server for online games: chess, Tetris 1v1 (server/tetris.ts; its
+//  messages start with "t-") and Minesweeper 1v1 races (server/minesweeper.ts;
+//  "m-").
 //
 //    npm run server   (dev, restarts on save)     npm start   (production)
 //
@@ -20,6 +21,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMessage, ServerMessage } from '../src/net/protocol';
 import { type RatingStore, memoryStore, redisStore } from './ratings';
 import { type Conn, Lobby } from './room';
+import { type SweepClientMessage, type SweepConn, SweepLobby, type SweepServerMessage } from './minesweeper';
 import { type TetrisClientMessage, type TetrisConn, TetrisLobby, type TetrisServerMessage } from './tetris';
 
 const PORT = Number(process.env.PORT) || 8080;
@@ -39,11 +41,12 @@ const store: RatingStore =
 
 const lobby = new Lobby({ store, ticketSecret: TICKET_SECRET });
 const tetris = new TetrisLobby(TICKET_SECRET);
+const sweeper = new SweepLobby(TICKET_SECRET);
 
 const http = createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain' });
-    res.end(`ok ${lobby.rooms.size} games, ${tetris.rooms.size} tetris matches`);
+    res.end(`ok ${lobby.rooms.size} games, ${tetris.rooms.size} tetris matches, ${sweeper.rooms.size} minesweeper matches`);
     return;
   }
   res.writeHead(404, { 'content-type': 'text/plain' });
@@ -62,8 +65,8 @@ wss.on('connection', (ws) => {
   alive.set(ws, true);
   ws.on('pong', () => alive.set(ws, true));
 
-  const conn: Conn & TetrisConn = {
-    send(msg: ServerMessage | TetrisServerMessage) {
+  const conn: Conn & TetrisConn & SweepConn = {
+    send(msg: ServerMessage | TetrisServerMessage | SweepServerMessage) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     },
   };
@@ -82,6 +85,7 @@ wss.on('connection', (ws) => {
     }
     try {
       if (msg.type.startsWith('t-')) tetris.handle(conn, msg as unknown as TetrisClientMessage);
+      else if (msg.type.startsWith('m-')) sweeper.handle(conn, msg as unknown as SweepClientMessage);
       else lobby.handle(conn, msg);
     } catch (err) {
       console.error('Error handling', msg, err);
@@ -92,6 +96,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     lobby.disconnect(conn);
     tetris.disconnect(conn);
+    sweeper.disconnect(conn);
   });
 });
 
@@ -107,14 +112,15 @@ const heartbeat = setInterval(() => {
   }
 }, 30_000);
 
-const sweeper = setInterval(() => {
+const cleanup = setInterval(() => {
   lobby.sweep();
   tetris.sweep();
+  sweeper.sweep();
 }, 10 * 60_000);
 
 wss.on('close', () => {
   clearInterval(heartbeat);
-  clearInterval(sweeper);
+  clearInterval(cleanup);
 });
 
 http.listen(PORT, () => {
