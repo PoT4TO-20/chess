@@ -41,6 +41,16 @@ import { pieceUrl } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
 import { applySlides, clearSlides, queueSlide } from './slides';
 import { type SoundKind, isMuted, playSound, setMuted, unlockAudio } from './sound';
+import { KEY_ACTIONS, type KeyAction, actionFor, bindKey, bindings, keyName, resetKeys } from './keys';
+import {
+  PRACTICE,
+  askSiteIfDone,
+  markPracticeDone,
+  markPracticeSkipped,
+  practiceDoneHere,
+  practiceSkipped,
+  tellSite,
+} from './practice';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
 let droppedByDrag = false;
@@ -90,6 +100,11 @@ const ui = {
   online: null as OnlineSession | null,
   /** Resign needs a second click to confirm. */
   resignArmed: false,
+  /**
+   * Practice: the step (0-based) and what's showing. `wait` blocks the board
+   * while a right move moves on or a wrong one is taken back.
+   */
+  practice: null as { step: number; note: string; tone: '' | 'good' | 'bad'; wait: boolean; finished: boolean } | null,
 };
 
 // Problems reported by the engine, shown in the notice box.
@@ -183,12 +198,14 @@ function onlineReady(): boolean {
 
 /** May this browser make a real move for `turn` right now? */
 function canMoveNow(turn: Color): boolean {
+  if (ui.practice) return turn === 'w' && !ui.practice.wait && !ui.practice.finished;
   if (!ui.online) return true; // hotseat
   return ui.myColor === turn && onlineReady();
 }
 
 /** The color that can queue premoves while `turn` is to move, if any. */
 function premoverColor(turn: Color): Color | null {
+  if (ui.practice) return null;
   if (!ui.online) return other(turn); // hotseat: the side that's waiting
   if (ui.myColor === null || ui.myColor === turn || !onlineReady()) return null;
   return ui.myColor;
@@ -299,6 +316,7 @@ function render(): void {
   renderPlayers(turn, over);
   renderStatus(turn, status);
   renderMoves();
+  renderPractice();
   renderResult(status);
   renderPromotion();
   renderNotice();
@@ -535,7 +553,7 @@ function renderResult(status: GameStatus | null): void {
     resultEl.hidden = false;
     return;
   }
-  if (!status || status.kind === 'playing' || ui.resultDismissed) {
+  if (!status || status.kind === 'playing' || ui.resultDismissed || ui.practice) {
     resultEl.hidden = true;
     return;
   }
@@ -627,6 +645,7 @@ function renderNotice(): void {
 
 function newGame(): void {
   leaveOnline();
+  ui.practice = null;
   actionErrors = [];
   ui.records = [];
   ui.selected = null;
@@ -650,7 +669,7 @@ function newGame(): void {
 
 function undo(): void {
   const g = ui.game;
-  if (!g || ui.records.length === 0 || ui.online) return;
+  if (!g || ui.records.length === 0 || ui.online || ui.practice) return;
   actionErrors = [];
   try {
     g.undo();
@@ -851,6 +870,155 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
   ui.resultDismissed = false;
   render();
   flushPremove();
+  if (ui.practice && !remote) practiceMoved(move, after);
+}
+
+// ── Practice ────────────────────────────────────────────────────────────────
+
+const practiceEl = $('#practice');
+
+/** Set up practice step `step` (0-based) on its own position. */
+function practiceLoad(step: number, note = '', tone: '' | 'good' | 'bad' = ''): void {
+  const fen = PRACTICE[step].fen;
+  let game: ChessGame;
+  try {
+    game = new Game(fen);
+  } catch (err) {
+    console.error('Practice needs the engine to load positions', err);
+    newGame();
+    return;
+  }
+  ui.game = game;
+  ui.records = [];
+  ui.selected = null;
+  ui.selectedIsPremove = false;
+  ui.promotion = null;
+  ui.premoves = null;
+  ui.flipped = false;
+  ui.practice = { step, note, tone, wait: false, finished: false };
+  clearSlides();
+  render();
+}
+
+function startPractice(): void {
+  if (ui.online) return; // not in the middle of an online game
+  newGame();
+  practiceLoad(0);
+}
+
+const PRACTICE_PAUSE_MS = 900;
+
+function practiceMoved(move: Move, after: GameStatus | null): void {
+  const p = ui.practice!;
+  const step = PRACTICE[p.step];
+  p.wait = true;
+  if (step.done(move, after)) {
+    p.note = p.step + 1 < PRACTICE.length ? 'Well done!' : '';
+    p.tone = 'good';
+    render();
+    setTimeout(() => {
+      if (ui.practice !== p) return; // left practice meanwhile
+      if (p.step + 1 < PRACTICE.length) practiceLoad(p.step + 1);
+      else finishPractice();
+    }, PRACTICE_PAUSE_MS);
+  } else {
+    p.note = step.retry;
+    p.tone = 'bad';
+    render();
+    setTimeout(() => {
+      if (ui.practice !== p) return;
+      practiceLoad(p.step, step.retry, 'bad');
+    }, PRACTICE_PAUSE_MS);
+  }
+}
+
+function finishPractice(): void {
+  const p = ui.practice;
+  if (!p) return;
+  p.finished = true;
+  p.wait = false;
+  markPracticeDone();
+  tellSite({ type: 'practice-done' });
+  playSound('check');
+  render();
+}
+
+function skipPractice(): void {
+  if (!ui.practice?.finished) markPracticeSkipped();
+  newGame();
+}
+
+function renderPractice(): void {
+  const p = ui.practice;
+  practiceEl.hidden = !p;
+  const practiceBtn = document.querySelector<HTMLButtonElement>('[data-action="practice"]');
+  if (practiceBtn) practiceBtn.hidden = !!ui.online || !!p;
+  if (!p) return;
+  const stepEl = practiceEl.querySelector('.practice-step')!;
+  const textEl = practiceEl.querySelector('.practice-text')!;
+  const exitBtn = practiceEl.querySelector<HTMLButtonElement>('[data-action="practice-exit"]')!;
+  const skipBtn = practiceEl.querySelector<HTMLButtonElement>('[data-action="practice-skip"]')!;
+  if (p.finished) {
+    stepEl.textContent = 'PRACTICE COMPLETE';
+    textEl.textContent = 'You know the moves: pawns, captures, castling and checkmate. Now play a real game!';
+    textEl.className = 'practice-text is-good';
+  } else {
+    stepEl.textContent = `STEP ${p.step + 1} OF ${PRACTICE.length}`;
+    const task = PRACTICE[p.step].text;
+    textEl.textContent = p.note && p.wait ? p.note : p.note ? `${p.note} ${task}` : task;
+    textEl.className = `practice-text${p.tone ? ` is-${p.tone}` : ''}`;
+  }
+  exitBtn.hidden = !p.finished;
+  skipBtn.hidden = p.finished;
+}
+
+/** On first visit, open practice by itself (unless done here, on the account, or skipped this visit). */
+async function maybeStartPractice(): Promise<void> {
+  if (practiceDoneHere()) {
+    tellSite({ type: 'practice-done' }); // finished while signed out: the site saves it once signed in
+    return;
+  }
+  if (practiceSkipped()) return;
+  const doneOnAccount = await askSiteIfDone();
+  if (doneOnAccount || ui.online || ui.records.length > 0) return;
+  startPractice();
+}
+
+// ── Keys ────────────────────────────────────────────────────────────────────
+
+/** Waiting for the new key of a shortcut (from the "Change keys" list). */
+let capturing: { action: KeyAction; slot: number } | null = null;
+
+function kbds(action: KeyAction): string {
+  return bindings[action].map((k) => `<kbd>${escapeHtml(keyName(k))}</kbd>`).join(' ');
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+}
+
+function renderKeys(note?: string): void {
+  const hint = document.querySelector('#hint');
+  if (hint) {
+    const parts = ['Click or drag to move', '<kbd>Ctrl</kbd>+<kbd>Z</kbd> undo'];
+    if (bindings.flip.length) parts.push(`${kbds('flip')} flip`);
+    if (bindings.sound.length) parts.push(`${kbds('sound')} mute`);
+    hint.innerHTML = parts.join(' &middot; ');
+  }
+  const flipBtn = document.querySelector<HTMLElement>('[data-action="flip"]');
+  if (flipBtn) flipBtn.title = bindings.flip.length ? `Flip board (${keyName(bindings.flip[0])})` : 'Flip board';
+  const binds = document.querySelector('#binds');
+  if (!binds) return;
+  binds.innerHTML = KEY_ACTIONS.map(({ action, label }) => {
+    const cells = [0, 1].map((slot) => {
+      const key = bindings[action][slot];
+      const waiting = capturing?.action === action && capturing.slot === slot;
+      const text = waiting ? '…' : key ? escapeHtml(keyName(key)) : '+';
+      return `<button type="button" class="btn${waiting ? ' is-waiting' : ''}" data-bind="${action}:${slot}">${text}</button>`;
+    });
+    return `<div class="bind"><span>${label}</span>${cells.join('')}</div>`;
+  }).join('');
+  if (note !== undefined) document.querySelector('#bind-note')!.textContent = note;
 }
 
 // ── Online play ─────────────────────────────────────────────────────────────
@@ -1194,8 +1362,30 @@ boardEl.addEventListener('pointercancel', (e) => endPress(e, true));
 
 // Buttons
 document.addEventListener('click', (e) => {
+  const bind = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bind]');
+  if (bind) {
+    const [action, slot] = bind.dataset.bind!.split(':');
+    capturing = { action: action as KeyAction, slot: Number(slot) };
+    bind.blur();
+    renderKeys('');
+    return;
+  }
   const action = (e.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
   switch (action) {
+    case 'practice':
+      startPractice();
+      break;
+    case 'practice-skip':
+      skipPractice();
+      break;
+    case 'practice-exit':
+      newGame();
+      break;
+    case 'keys-reset':
+      capturing = null;
+      resetKeys();
+      renderKeys('Back to the default keys.');
+      break;
     case 'new':
       newGame();
       break;
@@ -1288,15 +1478,27 @@ setInterval(() => {
 
 // Keyboard shortcuts
 document.addEventListener('keydown', (e) => {
+  if (capturing) {
+    e.preventDefault();
+    if (e.repeat) return;
+    const { action, slot } = capturing;
+    capturing = null;
+    renderKeys(e.key === 'Escape' ? '' : bindKey(action, slot, e.key));
+    return;
+  }
   if ((e.target as HTMLElement).closest('input, select, textarea')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     undo();
-  } else if (e.key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const action = actionFor(e.key);
+  if (action === 'flip') {
     flip();
-  } else if (e.key === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  } else if (action === 'sound') {
     toggleSound();
-  } else if (e.key === 'Escape') {
+  } else if (action === 'close') {
     if (ui.promotion) ui.promotion = null;
     else if (ui.premoves) clearPremoves();
     else if (!resultEl.hidden) ui.resultDismissed = true;
@@ -1333,9 +1535,11 @@ document.querySelector('#online-tc')?.addEventListener('change', () => renderAcc
 // Start: a local game, or join the online game in the link (?game=<id>).
 const linkedGame = new URLSearchParams(location.search).get('game');
 newGame();
+renderKeys();
 void (async () => {
   const acct = await refreshAccount(); // also shows the Rated switch if the site has accounts
   if (linkedGame) {
     startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame), ticket: ticketOf(acct) }, linkedGame);
   }
 })();
+if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void maybeStartPractice();
