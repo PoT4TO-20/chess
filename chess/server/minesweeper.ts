@@ -10,10 +10,25 @@
 //  server trusts the clients' play, but it checks the board it relays and
 //  decides who won.
 //
+//  Casual matches are made by invite link (m-create / m-join), at any level.
+//  Rated matches are made by matchmaking (m-queue, see matchmaking.ts), are
+//  always Intermediate, and change both players' ratings (arcade-ratings.ts)
+//  once the first board has been dealt.
+//
 //  Messages all start with "m-" so index.ts can tell them from the others.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { randomBytes } from 'node:crypto';
+import {
+  type ArcadeStore,
+  type RatingChangeShown,
+  type ShownRating,
+  memoryArcadeStore,
+  rateMatch,
+  ratingOf,
+  shown,
+} from './arcade-ratings';
+import { MatchQueue, type QueueEntry } from './matchmaking';
 import { type Identity, verifyTicket } from './tickets';
 
 export type SweepLevel = 'beginner' | 'intermediate' | 'expert';
@@ -31,6 +46,9 @@ export const LEVELS: Record<SweepLevel, { rows: number; cols: number; mines: num
 export type SweepClientMessage =
   | { type: 'm-create'; level: SweepLevel; ticket?: string }
   | { type: 'm-join'; id: string; token?: string; ticket?: string }
+  /** look for a rated opponent (signed-in players only; always Intermediate) */
+  | { type: 'm-queue'; ticket?: string }
+  | { type: 'm-unqueue' }
   /** mines: rows×cols "0"/"1" characters, row by row; start: the cell both players start from */
   | { type: 'm-board'; round: number; mines: string; start: [number, number] }
   | { type: 'm-progress'; pct: number }
@@ -49,12 +67,18 @@ export type SweepServerMessage =
       seat: Seat;
       level: SweepLevel;
       phase: SweepPhase;
+      rated: boolean;
       round: number;
       score: Pair<number>;
       names: Pair<string | null>;
       connected: Pair<boolean>;
+      ratings: Pair<ShownRating | null>;
     }
-  | { type: 'm-presence'; names: Pair<string | null>; connected: Pair<boolean> }
+  | { type: 'm-presence'; names: Pair<string | null>; connected: Pair<boolean>; ratings: Pair<ShownRating | null> }
+  /** still looking for a rated opponent; searching = players looking */
+  | { type: 'm-queued'; searching: number }
+  /** a rated match was scored: each seat's change */
+  | { type: 'm-ratings'; change: [RatingChangeShown, RatingChangeShown] }
   /** a new round needs a board: the player in seat `maker` builds it, the other waits */
   | { type: 'm-need-board'; round: number; rows: number; cols: number; mines: number; maker: Seat }
   | {
@@ -81,7 +105,13 @@ interface SeatInfo {
   token: string;
   name: string;
   conns: Set<SweepConn>;
+  /** rated matches: the signed-in player and their rating */
+  who: Identity | null;
+  rating: ShownRating | null;
 }
+
+/** Rated matches are always played on this level, so everyone shares one rating. */
+export const RATED_LEVEL: SweepLevel = 'intermediate';
 
 const newId = (bytes: number) => randomBytes(bytes).toString('base64url');
 const otherSeat = (s: Seat): Seat => (s === 0 ? 1 : 0);
@@ -127,6 +157,10 @@ export class SweepRoom {
   score: Pair<number> = [0, 0];
   winner: Seat | null = null;
   lastActivity = Date.now();
+  /** Resolves when a finished rated match's ratings are saved (for tests). */
+  ratingDone: Promise<void> | null = null;
+  /** a board has been dealt in this match (a rated match only counts then) */
+  private played = false;
   private mines = '';
   private start: [number, number] = [0, 0];
   private playingAt = 0;
@@ -138,14 +172,16 @@ export class SweepRoom {
   constructor(
     readonly id: string,
     readonly level: SweepLevel,
+    readonly rated = false,
+    private store: ArcadeStore | null = null,
   ) {}
 
   /** Take a free seat; returns its token, or null if the room is full. */
-  addSeat(name: string): { seat: Seat; token: string } | null {
+  addSeat(name: string, who: Identity | null = null, rating: ShownRating | null = null): { seat: Seat; token: string } | null {
     const seat: Seat | null = !this.seats[0] ? 0 : !this.seats[1] ? 1 : null;
     if (seat === null) return null;
     const token = newId(12);
-    this.seats[seat] = { token, name, conns: new Set() };
+    this.seats[seat] = { token, name, conns: new Set(), who, rating };
     return { seat, token };
   }
 
@@ -181,10 +217,12 @@ export class SweepRoom {
       seat,
       level: this.level,
       phase: this.phase,
+      rated: this.rated,
       round: this.round,
       score: [...this.score],
       names: this.names(),
       connected: this.connected(),
+      ratings: this.ratings(),
     });
     if (wasAway) this.broadcastPresence();
     // both seats taken for the first time: start the first round
@@ -222,6 +260,10 @@ export class SweepRoom {
     return [Boolean(this.seats[0]?.conns.size), Boolean(this.seats[1]?.conns.size)];
   }
 
+  ratings(): Pair<ShownRating | null> {
+    return [this.seats[0]?.rating ?? null, this.seats[1]?.rating ?? null];
+  }
+
   // ── actions (each returns an error message, or null) ──
 
   board(seat: Seat, msg: Extract<SweepClientMessage, { type: 'm-board' }>, now = Date.now()): string | null {
@@ -232,6 +274,7 @@ export class SweepRoom {
     this.mines = msg.mines;
     this.start = [msg.start[0], msg.start[1]];
     this.phase = 'countdown';
+    this.played = true;
     this.playingAt = now + SWEEP_COUNTDOWN_MS;
     this.lastProgressAt = [0, 0];
     this.broadcast(this.startMessage(SWEEP_COUNTDOWN_MS));
@@ -267,6 +310,7 @@ export class SweepRoom {
     if (this.rematch[0] && this.rematch[1]) {
       this.score = [0, 0];
       this.round = 0;
+      this.played = false;
       this.startRound();
     } else this.sendTo(otherSeat(seat), { type: 'm-rematch', by: seat });
     return null;
@@ -339,6 +383,23 @@ export class SweepRoom {
     for (const t of this.forfeitTimers) if (t) clearTimeout(t);
     this.forfeitTimers = [null, null];
     this.broadcast({ type: 'm-over', winner, reason, score: [...this.score] });
+    if (this.rated && this.played) this.ratingDone = this.rate(winner, reason);
+  }
+
+  /** Rate the match (not each round), save both players and tell them. */
+  private async rate(winner: Seat, reason: SweepOverReason): Promise<void> {
+    const a = this.seats[0]?.who;
+    const b = this.seats[1]?.who;
+    if (!this.store || !a || !b || a.uid === b.uid) return;
+    try {
+      const { change, after } = await rateMatch(this.store, 'minesweeper', this.id, [a, b], winner, reason);
+      this.seats[0]!.rating = shown(after[0]);
+      this.seats[1]!.rating = shown(after[1]);
+      this.broadcast({ type: 'm-ratings', change });
+      this.broadcastPresence();
+    } catch (err) {
+      console.error(`Saving ratings for Minesweeper match ${this.id} failed`, err);
+    }
   }
 
   private startForfeitClock(seat: Seat): void {
@@ -372,7 +433,7 @@ export class SweepRoom {
   }
 
   private broadcastPresence(): void {
-    this.broadcast({ type: 'm-presence', names: this.names(), connected: this.connected() });
+    this.broadcast({ type: 'm-presence', names: this.names(), connected: this.connected(), ratings: this.ratings() });
   }
 }
 
@@ -381,8 +442,53 @@ export class SweepRoom {
 export class SweepLobby {
   readonly rooms = new Map<string, SweepRoom>();
   private where = new Map<SweepConn, SweepRoom>();
+  readonly queue: MatchQueue<SweepConn>;
+  /** searching players → their rating as shown in the match (null while it loads) */
+  private searching = new Map<SweepConn, ShownRating | null>();
 
-  constructor(private ticketSecret?: string) {}
+  constructor(
+    private ticketSecret?: string,
+    readonly store: ArcadeStore = memoryArcadeStore(),
+  ) {
+    this.queue = new MatchQueue<SweepConn>(
+      (a, b) => this.startRated(a, b),
+      (entries) => {
+        for (const e of entries) e.conn.send({ type: 'm-queued', searching: entries.length });
+      },
+    );
+  }
+
+  /** Look for a rated opponent. */
+  private async enqueue(conn: SweepConn, ticket: unknown): Promise<void> {
+    const who = verifyTicket(ticket, this.ticketSecret);
+    if (!who) return conn.send({ type: 'm-error', message: 'Sign in on the site to play rated games.', fatal: true });
+    this.disconnect(conn); // out of any room or earlier search
+    this.searching.set(conn, null);
+    let rating = 800;
+    try {
+      const rec = await ratingOf(this.store, who.uid, 'minesweeper');
+      rating = rec.r;
+      if (!this.searching.has(conn)) return; // cancelled meanwhile
+      this.searching.set(conn, shown(rec));
+    } catch (err) {
+      console.error('Loading a rating failed', err);
+      if (!this.searching.has(conn)) return;
+    }
+    this.queue.add({ conn, who, rating, since: Date.now() });
+  }
+
+  private startRated(a: QueueEntry<SweepConn>, b: QueueEntry<SweepConn>): void {
+    let id = newId(6);
+    while (this.rooms.has(id)) id = newId(6);
+    const room = new SweepRoom(id, RATED_LEVEL, true, this.store);
+    this.rooms.set(id, room);
+    room.addSeat(a.who.name, a.who, this.searching.get(a.conn) ?? null);
+    room.addSeat(b.who.name, b.who, this.searching.get(b.conn) ?? null);
+    this.searching.delete(a.conn);
+    this.searching.delete(b.conn);
+    this.enter(a.conn, room, 0);
+    this.enter(b.conn, room, 1);
+  }
 
   private nameFrom(ticket: unknown): string {
     const who: Identity | null = verifyTicket(ticket, this.ticketSecret);
@@ -391,6 +497,12 @@ export class SweepLobby {
 
   handle(conn: SweepConn, msg: SweepClientMessage): void {
     switch (msg.type) {
+      case 'm-queue':
+        void this.enqueue(conn, msg.ticket);
+        return;
+      case 'm-unqueue':
+        this.stopSearching(conn);
+        return;
       case 'm-create': {
         if (!Object.hasOwn(LEVELS, msg.level)) return conn.send({ type: 'm-error', message: 'Unknown level' });
         let id = newId(6);
@@ -449,8 +561,19 @@ export class SweepLobby {
   }
 
   disconnect(conn: SweepConn): void {
+    this.stopSearching(conn);
     this.where.get(conn)?.detach(conn);
     this.where.delete(conn);
+  }
+
+  private stopSearching(conn: SweepConn): void {
+    this.searching.delete(conn);
+    this.queue.remove(conn);
+  }
+
+  dispose(): void {
+    this.queue.dispose();
+    for (const room of this.rooms.values()) room.dispose();
   }
 
   /** Remove rooms nobody has been in for a while. */
@@ -466,7 +589,9 @@ export class SweepLobby {
   }
 
   private enter(conn: SweepConn, room: SweepRoom, seat: Seat): void {
-    this.disconnect(conn); // leave any previous room
+    this.stopSearching(conn);
+    this.where.get(conn)?.detach(conn); // leave any previous room
+    this.where.delete(conn);
     this.where.set(conn, room);
     room.attach(conn, seat);
   }

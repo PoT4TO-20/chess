@@ -19,6 +19,7 @@ import { createServer } from 'node:http';
 import { Redis } from '@upstash/redis';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMessage, ServerMessage } from '../src/net/protocol';
+import { type ArcadeStore, memoryArcadeStore, redisArcadeStore } from './arcade-ratings';
 import { type RatingStore, memoryStore, redisStore } from './ratings';
 import { type Conn, Lobby } from './room';
 import { type SweepClientMessage, type SweepConn, SweepLobby, type SweepServerMessage } from './minesweeper';
@@ -40,8 +41,13 @@ const store: RatingStore =
     : memoryStore();
 
 const lobby = new Lobby({ store, ticketSecret: TICKET_SECRET });
-const tetris = new TetrisLobby(TICKET_SECRET);
-const sweeper = new SweepLobby(TICKET_SECRET);
+// rated Tetris / Minesweeper matches: ratings in the same Redis as chess (or memory)
+const arcade: ArcadeStore =
+  REDIS_URL && REDIS_TOKEN
+    ? redisArcadeStore(new Redis({ url: REDIS_URL, token: REDIS_TOKEN, automaticDeserialization: false }))
+    : memoryArcadeStore();
+const tetris = new TetrisLobby(TICKET_SECRET, arcade);
+const sweeper = new SweepLobby(TICKET_SECRET, arcade);
 
 const http = createServer((req, res) => {
   if (req.url === '/health') {
