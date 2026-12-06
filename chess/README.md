@@ -26,10 +26,11 @@ Start from any position: `http://localhost:5173/?fen=<FEN>`
 
 ## Pieces
 
-The piece artwork is **Staunty** by sadsnake1 (`src/ui/pieces/staunty/`, loaded by
-`src/ui/pieces.ts`), licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/):
-keep the credit line in the page, and don't use it on a commercial site. To switch sets,
-drop 12 SVGs named `wK.svg … bP.svg` into a new folder and point `pieces.ts` at it.
+The piece artwork is the game's own classic set (`src/ui/pieces/classic/`, loaded by
+`src/ui/pieces.ts`), drawn by `scripts/make-pieces.mjs`, so it can be used anywhere,
+commercial sites included. Edit the shapes or colours in that script and run
+`node scripts/make-pieces.mjs` to regenerate the 12 files. To switch sets, drop 12 SVGs
+named `wK.svg … bP.svg` into a new folder and point `pieces.ts` at it (check the set's licence).
 
 ## Online play
 
