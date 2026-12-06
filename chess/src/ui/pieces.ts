@@ -1,8 +1,9 @@
-// Piece artwork: the Staunty set by sadsnake1 (CC BY-NC-SA 4.0, see pieces/staunty/LICENSE.md).
+// Piece artwork: the game's own classic set, drawn by scripts/make-pieces.mjs
+// (free to use anywhere; re-run the script to regenerate pieces/classic/).
 
 import type { Piece } from '../types';
 
-const files = import.meta.glob<string>('./pieces/staunty/*.svg', { eager: true, query: '?url', import: 'default' });
+const files = import.meta.glob<string>('./pieces/classic/*.svg', { eager: true, query: '?url', import: 'default' });
 
 /** "wN" → image URL */
 const URLS: Record<string, string> = {};

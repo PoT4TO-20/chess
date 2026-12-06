@@ -577,8 +577,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 @media (pointer: coarse) {
   .keys, .hint { display: none; }
 }
-.credit { margin: -8px 0 0; color: var(--faint); font-size: 11.5px; text-align: center; }
-.credit a { color: inherit; }
 kbd {
   font-family: var(--font-mono);
   font-size: 11px;
