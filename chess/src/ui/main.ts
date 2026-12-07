@@ -41,7 +41,7 @@ import { pieceUrl } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
 import { applySlides, clearSlides, queueSlide } from './slides';
 import { type SoundKind, isMuted, playSound, setMuted, unlockAudio } from './sound';
-import { KEY_ACTIONS, type KeyAction, actionFor, bindKey, bindings, keyName, resetKeys } from './keys';
+import { KEY_ACTIONS, type KeyAction, actionFor, bindKey, bindings, keyName, keyOf, resetKeys } from './keys';
 import {
   PRACTICE,
   askSiteIfDone,
@@ -1483,17 +1483,17 @@ document.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     const { action, slot } = capturing;
     capturing = null;
-    renderKeys(e.key === 'Escape' ? '' : bindKey(action, slot, e.key));
+    renderKeys(e.key === 'Escape' ? '' : bindKey(action, slot, keyOf(e)));
     return;
   }
   if ((e.target as HTMLElement).closest('input, select, textarea')) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+  if ((e.ctrlKey || e.metaKey) && keyOf(e) === 'z') {
     e.preventDefault();
     undo();
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const action = actionFor(e.key);
+  const action = actionFor(keyOf(e));
   if (action === 'flip') {
     flip();
   } else if (action === 'sound') {
