@@ -29,6 +29,23 @@ const NAMES: Record<string, string> = {
   backspace: 'Backspace',
 };
 
+/**
+ * The pressed key, lowercased ('f', ' ', 'escape'…). With a non-Latin keyboard
+ * layout (Ukrainian, Greek…) a letter key types e.g. 'а': then the key's place on
+ * the keyboard is used instead (KeyF → 'f'), so the shortcuts work in any language.
+ */
+export function keyOf(e: KeyboardEvent): string {
+  const key = e.key.toLowerCase();
+  if (key.length === 1 && key.charCodeAt(0) > 127) {
+    if (/^Key[A-Z]$/.test(e.code)) return e.code[3].toLowerCase();
+    if (/^Digit[0-9]$/.test(e.code)) return e.code[5];
+  }
+  return key;
+}
+
+// saved keys from before keyOf: a non-Latin letter can't be pressed any more
+const latin = (k: string) => !(k.length === 1 && k.charCodeAt(0) > 127);
+
 export const keyName = (k: string) => NAMES[k] ?? (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1));
 
 const copy = (b: Record<KeyAction, string[]>) =>
@@ -40,7 +57,9 @@ function load(): Record<KeyAction, string[]> {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Record<KeyAction, unknown>>;
     for (const { action } of KEY_ACTIONS) {
       const keys = saved[action];
-      if (Array.isArray(keys)) out[action] = keys.filter((k): k is string => typeof k === 'string' && !!k).slice(0, 2);
+      if (!Array.isArray(keys)) continue;
+      const kept = keys.filter((k): k is string => typeof k === 'string' && !!k && latin(k)).slice(0, 2);
+      out[action] = kept.length || !keys.length ? kept : [...DEFAULTS[action]];
     }
   } catch {
     /* defaults */
@@ -58,7 +77,7 @@ function save(): void {
   }
 }
 
-/** The action for a key press (event.key), if any. */
+/** The action for a key press (keyOf(event)), if any. */
 export function actionFor(key: string): KeyAction | null {
   const k = key.toLowerCase();
   for (const { action } of KEY_ACTIONS) if (bindings[action].includes(k)) return action;
