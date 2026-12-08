@@ -65,15 +65,8 @@
           <p>engine written in TypeScript</p>
         </header>
 
-        <!-- Practice: what to do (filled in by ui/main.ts) -->
-        <div id="practice" class="practice" hidden aria-live="polite">
-          <p class="practice-step"></p>
-          <p class="practice-text"></p>
-          <div class="practice-actions">
-            <button type="button" class="btn btn--primary" data-action="practice-exit" hidden>Play a game</button>
-            <button type="button" class="btn btn--ghost" data-action="practice-skip">Skip practice</button>
-          </div>
-        </div>
+        <!-- Lessons: the lesson bar goes here (ui/coach.ts, from ui/main.ts) -->
+        <div id="practice" class="practice"></div>
 
         <div id="notice" class="notice" role="status" hidden></div>
 
@@ -97,7 +90,7 @@
             </svg>
           </button>
         </div>
-        <button type="button" class="btn btn--ghost practice-btn" data-action="practice">🎓 Practice: learn the moves</button>
+        <button type="button" class="btn btn--ghost practice-btn" data-action="lessons">🎓 Lessons</button>
 
         <!-- Online play (filled in by ui/online.ts) -->
         <section class="online" aria-label="Online play">

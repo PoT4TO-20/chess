@@ -1,106 +1,106 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Practice: four short lessons on set positions, played as White with no
-//  opponent. Each step waits for one kind of move; a wrong move is taken back.
-//  It opens by itself the first time someone plays. Finishing is remembered in
-//  this browser and, when the game runs inside the website, on the account
-//  (the site answers "practice-query" and saves "practice-done").
+//  Lesson progress: what's kept in this browser, and the messages with the
+//  website the game is embedded in (the same ones Tetris and Minesweeper use):
+//    game → site   {type: 'practice-query'}  {type: 'practice-done'} (Basics done)
+//                  {type: 'lesson-done', id}  {type: 'level', level}
+//    site → game   {type: 'practice-status', done, lessons, level}
+//                  {type: 'open-lessons'} ("Open the lessons" on the game page)
 // ─────────────────────────────────────────────────────────────────────────────
 
-import type { GameStatus, Move } from '../types';
+const DONE_KEY = 'chess-practice-done'; // the old 4-step practice, or all Basics lessons
+const LESSONS_KEY = 'chess-lessons';
+const LEVEL_KEY = 'chess-level';
+const TIPS_KEY = 'chess-tips';
 
-export interface PracticeStep {
-  fen: string;
-  text: string;
-  /** Did this move do what the step asks? */
-  done: (move: Move, after: GameStatus | null) => boolean;
-  /** Shown after a wrong move, before it's taken back. */
-  retry: string;
-}
-
-export const PRACTICE: PracticeStep[] = [
-  {
-    fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-    text: 'Move a pawn. Click a pawn (or drag it): pawns go one square forward, or two on their first move.',
-    done: (m) => m.piece === 'p',
-    retry: 'That wasn’t a pawn. Try a pawn.',
-  },
-  {
-    fen: '4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1',
-    text: 'Capture the black pawn. Pawns move straight ahead but take pieces one square diagonally.',
-    done: (m) => !!m.captured,
-    retry: 'That didn’t capture anything. Take the pawn diagonally.',
-  },
-  {
-    fen: '4k3/8/8/8/8/8/PPP2PPP/R3K2R w KQ - 0 1',
-    text: 'Castle: move the king two squares toward either rook, and the rook jumps over it. You can castle once, if neither piece has moved yet.',
-    done: (m) => m.flag === 'castle',
-    retry: 'Not a castle. Move the king two squares sideways.',
-  },
-  {
-    fen: '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1',
-    text: 'Checkmate in one move: the black king is stuck behind its own pawns. Attack it where it can’t escape.',
-    done: (_m, after) => after?.kind === 'checkmate',
-    retry: 'Not mate yet. Look at the back row.',
-  },
-];
-
-const DONE_KEY = 'chess-practice-done';
-const SKIP_KEY = 'chess-practice-skip';
-
-function read(storage: () => Storage, key: string): boolean {
+function get(key: string): string | null {
   try {
-    return storage().getItem(key) === '1';
+    return localStorage.getItem(key);
   } catch {
-    return false;
+    return null;
   }
 }
-function write(storage: () => Storage, key: string): void {
+function set(key: string, value: string): void {
   try {
-    storage().setItem(key, '1');
+    localStorage.setItem(key, value);
   } catch {
     /* fine: private mode */
   }
 }
+function list(key: string): string[] {
+  try {
+    const v: unknown = JSON.parse(get(key) ?? '[]');
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+}
 
-export const practiceDoneHere = () => read(() => localStorage, DONE_KEY);
-export const practiceSkipped = () => read(() => sessionStorage, SKIP_KEY);
-export const markPracticeDone = () => write(() => localStorage, DONE_KEY);
-export const markPracticeSkipped = () => write(() => sessionStorage, SKIP_KEY);
+export const practiceDoneHere = () => get(DONE_KEY) === '1';
+export const markPracticeDone = () => set(DONE_KEY, '1');
+export const savedLessons = () => list(LESSONS_KEY);
+export const saveLessons = (ids: Iterable<string>) => set(LESSONS_KEY, JSON.stringify([...ids].sort()));
+export const savedLevel = () => get(LEVEL_KEY);
+export const saveLevel = (level: string) => set(LEVEL_KEY, level);
+export const savedTips = () => list(TIPS_KEY);
+export const saveTips = (ids: Iterable<string>) => set(TIPS_KEY, JSON.stringify([...ids].sort()));
 
 const embedded = window.parent !== window;
 
 /** Tell the website (when inside it). Messages are JSON text, like the other games. */
-export function tellSite(message: { type: string }): void {
+export function tellSite(message: { type: string; [k: string]: unknown }): void {
   if (embedded) window.parent.postMessage(JSON.stringify(message), location.origin);
 }
 
+export interface SiteProgress {
+  done: boolean;
+  lessons: string[];
+  level: string | null;
+}
+
+function readMessage(e: MessageEvent): { type?: string; done?: boolean; lessons?: unknown; level?: unknown } | null {
+  if (e.origin !== location.origin) return null;
+  let data: unknown = e.data;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  return data && typeof data === 'object' ? (data as { type?: string }) : null;
+}
+
 /**
- * Ask the website whether this account has finished practice. Resolves false
- * when signed out, outside the site, or with no answer in 1.5 s.
+ * Ask the website about this player's lessons. Resolves null when signed out,
+ * outside the site, or with no answer in 1.5 s.
  */
-export function askSiteIfDone(): Promise<boolean> {
-  if (!embedded) return Promise.resolve(false);
+export function askSite(): Promise<SiteProgress | null> {
+  if (!embedded) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const finish = (done: boolean) => {
+    const finish = (answer: SiteProgress | null) => {
       window.removeEventListener('message', onMessage);
       clearTimeout(timer);
-      resolve(done);
+      resolve(answer);
     };
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== location.origin) return;
-      let data: unknown = e.data;
-      if (typeof data === 'string') {
-        try {
-          data = JSON.parse(data);
-        } catch {
-          return;
-        }
-      }
-      const msg = data as { type?: string; done?: boolean } | null;
-      if (msg?.type === 'practice-status') finish(!!msg.done);
+      const msg = readMessage(e);
+      if (msg?.type !== 'practice-status') return;
+      finish({
+        done: !!msg.done,
+        lessons: Array.isArray(msg.lessons) ? msg.lessons.map(String) : [],
+        level: typeof msg.level === 'string' ? msg.level : null,
+      });
     };
-    const timer = setTimeout(() => finish(false), 1500);
+    const timer = setTimeout(() => finish(null), 1500);
     window.addEventListener('message', onMessage);
     tellSite({ type: 'practice-query' });
   });
+}
+
+/** "Open the lessons" from the game page: calls `run` on the message; true if the address asks for it (?lessons). */
+export function onOpenLessons(run: () => void): boolean {
+  window.addEventListener('message', (e) => {
+    if (readMessage(e)?.type === 'open-lessons') run();
+  });
+  return new URLSearchParams(location.search).has('lessons');
 }
