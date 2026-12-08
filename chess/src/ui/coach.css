@@ -46,9 +46,26 @@
   flex-direction: column;
   gap: 6px;
   text-align: left;
-  transition: border-color 0.2s;
+  transition: border-color 0.2s, opacity 0.2s;
 }
 .coach-bar[hidden] { display: none; }
+/* shrunk to its goal once the player is playing (Tetris), and faded while the
+   piece is behind it; "More" opens the whole step again */
+.coach-more {
+  display: none; margin-left: auto; flex: none;
+  border: 0; border-radius: 999px; padding: 3px 9px;
+  background: var(--coach-bg2); color: var(--coach-text);
+  font: 700 12px/1.2 system-ui, sans-serif; cursor: pointer;
+}
+.coach-more:hover { color: var(--coach-accent); }
+.coach-more:focus-visible { outline: 3px solid var(--coach-accent); outline-offset: 2px; }
+.coach-bar--compact { padding-top: 7px; padding-bottom: 7px; gap: 3px; }
+.coach-bar--compact .coach-why,
+.coach-bar--compact .coach-actions,
+.coach-bar--compact .coach-dots { display: none; }
+.coach-bar--compact .coach-more { display: inline-block; }
+.coach-bar--compact.coach-bar--under { opacity: 0.18; }
+.coach-bar--compact.coach-bar--under:hover { opacity: 1; }
 .coach-bar--good { border-color: var(--coach-good); }
 .coach-bar--bad { border-color: var(--coach-bad); }
 .coach-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
