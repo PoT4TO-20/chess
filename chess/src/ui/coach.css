@@ -79,7 +79,6 @@
 .coach-btn--main { background: var(--coach-accent); border-color: var(--coach-accent); color: var(--coach-on-accent); }
 .coach-btn--main:hover { filter: brightness(1.08); }
 .coach-btn:focus-visible,
-.coach-level:focus-visible,
 .coach-lesson:focus-visible,
 .coach-x:focus-visible,
 .coach-link:focus-visible { outline: 3px solid var(--coach-accent); outline-offset: 2px; }
@@ -126,21 +125,55 @@
   text-decoration: underline; cursor: pointer;
 }
 
-.coach-levels { display: flex; flex-direction: column; gap: 10px; }
-.coach-level {
-  display: flex; align-items: center; gap: 14px;
-  width: 100%; padding: 14px;
-  border-radius: 14px; border: 1.5px solid var(--coach-line);
-  background: var(--coach-bg2); color: var(--coach-text);
-  text-align: left; cursor: pointer;
-  font: inherit;
+/* ── Ranks: the welcome card, the rank card and the XP bar ── */
+.coach-card:has(.coach-rank-big) { text-align: center; }
+.coach-card:has(.coach-rank-big) .coach-tier { text-align: left; }
+.coach-rank-big { font-size: 56px; line-height: 1; margin: 6px 0 8px; }
+.coach-rank-name { margin-bottom: 8px; font-size: 18px; }
+.coach-xp-row { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.coach-xp { flex: 1; display: block; min-width: 60px; height: 10px; border-radius: 99px; background: var(--coach-line); overflow: hidden; }
+.coach-xp > span { display: block; height: 100%; border-radius: inherit; background: var(--coach-accent); transition: width 0.6s ease-out; }
+.coach-xp-text { flex: none; font-size: 13px; font-weight: 700; color: var(--coach-muted); font-variant-numeric: tabular-nums; }
+.coach-goals li {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: 10px;
+  border: 1px solid var(--coach-line); background: var(--coach-bg2);
+  font-size: 14px; font-weight: 600;
 }
-.coach-level:hover { border-color: var(--coach-accent); background: color-mix(in srgb, var(--coach-accent) 10%, var(--coach-bg2)); }
-.coach-level-emoji { font-size: 34px; line-height: 1; }
-.coach-level-text { display: flex; flex-direction: column; gap: 2px; }
-.coach-level-text b { font-size: 17px; }
-.coach-level-text span { font-size: 14px; }
-.coach-level-text small { font-size: 12.5px; color: var(--coach-muted); }
+.coach-goals li > span:nth-child(2) { flex: 1; }
+.coach-goals small { color: var(--coach-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.coach-goals li.done .coach-check { background: var(--coach-good); border-color: var(--coach-good); color: #1c2a08; }
+.coach-card:has(.coach-rank-big) .coach-col { margin-top: 14px; }
+.coach-promoted { margin: 0 0 14px; font-size: 17px; font-weight: 800; color: var(--coach-accent); }
+/* the rank line in a game's menu: it sits in the menu, so it has the menu's size */
+.coach-rankline {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 8px 12px; margin: 0;
+  border-radius: 12px; border: 1.5px solid var(--coach-line);
+  background: var(--coach-bg2); color: var(--coach-text);
+  font: 700 14px/1.2 system-ui, sans-serif; cursor: pointer; text-align: left;
+}
+.coach-rankline:hover { border-color: var(--coach-accent); }
+.coach-rankline-name { flex: none; }
+.coach-rankline .coach-xp { height: 8px; }
+.coach-rankline .coach-xp-text { font-size: 12px; }
+.coach-rankline:focus-visible { outline: 3px solid var(--coach-accent); outline-offset: 2px; }
+/* "+142 XP" after a game */
+.coach-xp-toast {
+  position: fixed; left: 50%; top: 18px; z-index: 46;
+  transform: translateX(-50%);
+  padding: 8px 16px; border-radius: 999px;
+  background: var(--coach-accent); color: var(--coach-on-accent);
+  font: 800 16px/1 system-ui, sans-serif;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+  animation: coach-xp-up 2.6s ease-out forwards;
+}
+@keyframes coach-xp-up {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.9); }
+  12%, 75% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -8px); }
+}
 
 .coach-next { width: 100%; padding: 12px; margin-bottom: 6px; font-size: 15px; }
 .coach-tier { margin-top: 14px; }
@@ -223,7 +256,7 @@
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .coach-card, .coach-tip { animation: none; }
+  .coach-card, .coach-tip, .coach-xp-toast { animation: none; }
   .coach-key { transition: none; }
 }
 
@@ -243,6 +276,7 @@
 .coach-bar,
 .coach-panel,
 .coach-tip,
+.coach-xp-toast,
 .coach-key { zoom: calc(1 / var(--fit-zoom, 1)); }
 /* the lesson bar has one size in every game: its buttons stay on one line */
 .coach-bar .coach-btn { white-space: nowrap; }

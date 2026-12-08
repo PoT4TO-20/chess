@@ -2,14 +2,17 @@
 //  Lesson progress: what's kept in this browser, and the messages with the
 //  website the game is embedded in (the same ones Tetris and Minesweeper use):
 //    game → site   {type: 'practice-query'}  {type: 'practice-done'} (Basics done)
-//                  {type: 'lesson-done', id}  {type: 'level', level}
-//    site → game   {type: 'practice-status', done, lessons, level}
+//                  {type: 'lesson-done', id}  {type: 'xp', amount, counts?}
+//    site → game   {type: 'practice-status', done, lessons, xp, games, wins}
 //                  {type: 'open-lessons'} ("Open the lessons" on the game page)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DONE_KEY = 'chess-practice-done'; // the old 4-step practice, or all Basics lessons
 const LESSONS_KEY = 'chess-lessons';
-const LEVEL_KEY = 'chess-level';
+const XP_KEY = 'chess-xp'; // XP from finished games (lessons add theirs on top)
+const GAMES_KEY = 'chess-online-games';
+const WINS_KEY = 'chess-online-wins';
+const WELCOMED_KEY = 'chess-welcomed';
 const TIPS_KEY = 'chess-tips';
 
 function get(key: string): string | null {
@@ -39,8 +42,16 @@ export const practiceDoneHere = () => get(DONE_KEY) === '1';
 export const markPracticeDone = () => set(DONE_KEY, '1');
 export const savedLessons = () => list(LESSONS_KEY);
 export const saveLessons = (ids: Iterable<string>) => set(LESSONS_KEY, JSON.stringify([...ids].sort()));
-export const savedLevel = () => get(LEVEL_KEY);
-export const saveLevel = (level: string) => set(LEVEL_KEY, level);
+const int = (key: string) => Math.max(0, Math.floor(Number(get(key)) || 0));
+/** What the rank goals look at: XP from games, finished and won online games. */
+export const savedProgress = () => ({ xp: int(XP_KEY), games: int(GAMES_KEY), wins: int(WINS_KEY) });
+export const saveProgress = (p: { xp: number; games: number; wins: number }) => {
+  set(XP_KEY, String(p.xp));
+  set(GAMES_KEY, String(p.games));
+  set(WINS_KEY, String(p.wins));
+};
+export const welcomedHere = () => get(WELCOMED_KEY) === '1';
+export const markWelcomed = () => set(WELCOMED_KEY, '1');
 export const savedTips = () => list(TIPS_KEY);
 export const saveTips = (ids: Iterable<string>) => set(TIPS_KEY, JSON.stringify([...ids].sort()));
 
@@ -54,10 +65,17 @@ export function tellSite(message: { type: string; [k: string]: unknown }): void 
 export interface SiteProgress {
   done: boolean;
   lessons: string[];
-  level: string | null;
+  /** null: the site sent no XP (signed out) */
+  xp: number | null;
+  games: number;
+  wins: number;
 }
 
-function readMessage(e: MessageEvent): { type?: string; done?: boolean; lessons?: unknown; level?: unknown } | null {
+const count = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
+
+function readMessage(
+  e: MessageEvent,
+): { type?: string; done?: boolean; lessons?: unknown; xp?: unknown; games?: unknown; wins?: unknown } | null {
   if (e.origin !== location.origin) return null;
   let data: unknown = e.data;
   if (typeof data === 'string') {
@@ -88,7 +106,9 @@ export function askSite(): Promise<SiteProgress | null> {
       finish({
         done: !!msg.done,
         lessons: Array.isArray(msg.lessons) ? msg.lessons.map(String) : [],
-        level: typeof msg.level === 'string' ? msg.level : null,
+        xp: msg.xp === undefined ? null : count(msg.xp),
+        games: count(msg.games),
+        wins: count(msg.wins),
       });
     };
     const timer = setTimeout(() => finish(null), 1500);
