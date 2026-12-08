@@ -112,9 +112,9 @@ function hideBar(): void {
   if (bar) bar.hidden = true;
 }
 
-function open(html: string, onAction: Handler, label: string): void {
+function open(html: string, onAction: Handler, label: string, kind?: string): void {
   close();
-  const p = el('div', 'coach-panel', `<div class="coach-card">${html}</div>`);
+  const p = el('div', kind ? `coach-panel coach-panel--${kind}` : 'coach-panel', `<div class="coach-card">${html}</div>`);
   p.setAttribute('role', 'dialog');
   p.setAttribute('aria-modal', 'true');
   p.setAttribute('aria-label', label);
@@ -202,6 +202,7 @@ function complete(d: { title: string; next: { title: string } | null }, onAction
      </div>`,
     onAction,
     'Lesson complete',
+    'complete', // a light backdrop: the board just finished stays in view
   );
 }
 
