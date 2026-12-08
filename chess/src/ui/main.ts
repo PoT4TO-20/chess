@@ -47,16 +47,18 @@ import {
   markPracticeDone,
   onOpenLessons,
   practiceDoneHere,
+  markWelcomed,
   saveLessons,
-  saveLevel,
+  saveProgress,
   saveTips,
   savedLessons,
-  savedLevel,
+  savedProgress,
   savedTips,
   tellSite,
+  welcomedHere,
 } from './practice';
 import { BASICS, LESSONS, LESSON_BY_ID, type Lesson, TIERS, type Verdict, afterReply, blackReply, judge, spoiled } from './lessons';
-import { coach } from './coach';
+import { type RankData, coach } from './coach';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
 let droppedByDrag = false;
@@ -570,6 +572,7 @@ function renderRatingChange(): void {
 }
 
 function renderResult(status: GameStatus | null): void {
+  countGameEnd();
   const kicker = resultEl.querySelector('.result-kicker')!;
   const title = resultEl.querySelector('.result-title')!;
   renderResultButton();
@@ -907,29 +910,51 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
 // ── Lessons ─────────────────────────────────────────────────────────────────
 // The tutorials (ui/lessons.ts has their positions and goals), played as White.
 // Each step waits for what it asks; a wrong move is taken back. Black answers
-// by itself. "Show me" plays the step first. Finished lessons and the skill
-// level the player picked are kept in this browser and, through the website,
-// on their account. The look (bar, lists, cards, tips) is ui/coach.ts.
+// by itself. "Show me" plays the step first. Finished lessons, XP and the rank
+// goals are kept in this browser and, through the website, on the player's
+// account. The look (bar, lists, cards, tips) is ui/coach.ts.
 
 const lessonHost = $('#practice');
 coach.init(lessonHost);
 
-const SKILLS = [
-  { id: 'new', emoji: '🌱', label: 'Sprout', blurb: 'I’ve never played chess', what: 'We’ll start with how each piece moves.' },
-  { id: 'basics', emoji: '🥔', label: 'Spud', blurb: 'I know the rules', what: 'Skip ahead to openings, forks and pins.' },
-  { id: 'pro', emoji: '🔥', label: 'Hot Potato', blurb: 'I play a lot', what: 'Straight to the game. Checkmate techniques are waiting when you want them.' },
+// ── Ranks ──
+// Everyone starts as a Sprout and earns Spud, then Hot Potato, by meeting every
+// goal of the rank: lessons, online games and XP. The rank is never stored or
+// picked: rank() works it out. Keep in step with the website's src/lessons.js.
+const RANKS = [
+  { emoji: '🌱', label: 'Sprout' },
+  { emoji: '🥔', label: 'Spud' },
+  { emoji: '🔥', label: 'Hot Potato' },
 ];
-/** Which tiers each level is pointed to first. */
-const LEVEL_TIERS: Record<string, Lesson['tier'][]> = {
-  new: ['basics', 'smarter', 'advanced'],
-  basics: ['smarter', 'advanced', 'basics'],
-  pro: ['advanced', 'smarter', 'basics'],
-};
+type Goal = { tier: Lesson['tier'] } | { key: 'games' | 'wins'; need: number; text: string } | { xp: number };
+const RANK_GOALS: Goal[][] = [
+  [{ tier: 'basics' }, { key: 'games', need: 5, text: 'Online games finished' }, { xp: 750 }],
+  [{ tier: 'smarter' }, { key: 'games', need: 25, text: 'Online games finished' }, { key: 'wins', need: 10, text: 'Online wins' }, { xp: 5000 }],
+];
+const TIER_NAMES: Record<string, string> = { basics: 'Basics', smarter: 'Play smarter' };
+/** Which tiers each rank is pointed to first. */
+const RANK_TIERS: Lesson['tier'][][] = [
+  ['basics', 'smarter', 'advanced'],
+  ['smarter', 'advanced', 'basics'],
+  ['advanced', 'smarter', 'basics'],
+];
+const LESSON_XP = 50;
+/** XP from games: an online game, and on top for a win or a draw; a local game of 10+ moves. */
+const XP_ONLINE = 50;
+const XP_WIN = 100;
+const XP_DRAW = 40;
+const XP_LOCAL = 10;
+const LOCAL_MIN_MOVES = 10;
 const STEP_PAUSE_MS = 900;
 const RETRY_PAUSE_MS = 1600;
 
 const lessonsDone = new Set(savedLessons().filter((id) => id in LESSON_BY_ID));
-let level: string | null = SKILLS.some((k) => k.id === savedLevel()) ? savedLevel() : null;
+const progress = savedProgress();
+/** The rank the page shows: a higher rank() is a rank-up to announce. */
+let shownRank = 0;
+/** Online games (by id) and local games already counted. */
+const counted = new Set<string>();
+const countedLocal = new WeakSet<object>();
 const tipsSeen = new Set(savedTips());
 let lessonTimer: ReturnType<typeof setTimeout> | undefined;
 let demoTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1130,7 +1155,7 @@ function demoTick(): void {
 
 const sqOf = (name: string): Square => (Number(name[1]) - 1) * 8 + FILES.indexOf(name[0]);
 
-// ── Finishing, the lessons list and the level picker ──
+// ── Finishing, the lessons list and the rank cards ──
 function finishLesson(): void {
   const l = ui.lesson;
   if (!l) return;
@@ -1138,7 +1163,10 @@ function finishLesson(): void {
   l.busy = true;
   coach.hideBar();
   const id = l.lesson.id;
+  const before = shownRank;
   lessonsDone.add(id);
+  const after = rank();
+  renderRankLine();
   saveLessons(lessonsDone);
   tellSite({ type: 'lesson-done', id });
   if (BASICS.every((b) => lessonsDone.has(b))) {
@@ -1148,7 +1176,7 @@ function finishLesson(): void {
   playSound('check');
   render();
   const next = nextLesson(id);
-  coach.complete({ title: l.lesson.title, next: next ? { title: next.title } : null }, (action) => {
+  coach.complete({ title: l.lesson.title, next: next ? { title: next.title } : null, promoted: after > before ? RANKS[after] : null }, (action) => {
     coach.close();
     if (action === 'next' && next) startLesson(next.id);
     else if (action === 'lessons') openLessons();
@@ -1156,9 +1184,9 @@ function finishLesson(): void {
   });
 }
 
-/** The first lesson not done yet, in the order that suits the level; right after one, its tier first. */
+/** The first lesson not done yet, in the order that suits the rank; right after one, its tier first. */
 function nextLesson(after?: string): Lesson | null {
-  let tiers = LEVEL_TIERS[level ?? 'new'];
+  let tiers = RANK_TIERS[rank()];
   if (after) {
     const tier = LESSON_BY_ID[after].tier;
     tiers = [tier, ...tiers.filter((t) => t !== tier)];
@@ -1177,16 +1205,11 @@ function exitLesson(): void {
 
 function openLessons(): void {
   if (ui.online) return; // not in the middle of an online game
-  if (level === null) {
-    showLevelPicker();
-    return;
-  }
-  const skill = SKILLS.find((k) => k.id === level)!;
   const next = nextLesson();
   coach.lessons(
     {
       game: 'Chess',
-      level: { emoji: skill.emoji, label: skill.label },
+      rank: RANKS[rank()],
       next: next ? { id: next.id, title: next.title } : null,
       tiers: TIERS.map(([tier, name, blurb]) => ({
         name,
@@ -1196,30 +1219,115 @@ function openLessons(): void {
     },
     (action) => {
       if (action.startsWith('start:')) startLesson(action.slice(6));
-      else if (action === 'level') showLevelPicker();
+      else if (action === 'rank') openRank(true);
       else coach.close();
     },
   );
 }
 
-function showLevelPicker(): void {
-  coach.levels({ game: 'Chess', levels: SKILLS }, (choice) => {
-    if (!SKILLS.some((k) => k.id === choice)) return;
-    setLevel(choice);
+const totalXp = () => progress.xp + LESSON_XP * lessonsDone.size;
+
+function goalMet(g: Goal): boolean {
+  if ('tier' in g) return LESSONS.filter((x) => x.tier === g.tier).every((x) => lessonsDone.has(x.id));
+  if ('xp' in g) return totalXp() >= g.xp;
+  return progress[g.key] >= g.need;
+}
+
+/** 0 Sprout, 1 Spud, 2 Hot Potato. */
+function rank(): number {
+  let r = 0;
+  for (const goals of RANK_GOALS) {
+    if (!goals.every(goalMet)) break;
+    r++;
+  }
+  return r;
+}
+
+function rankData(): RankData {
+  const r = rank();
+  const goals = RANK_GOALS[r] ?? [];
+  const xpGoal = goals.find((g): g is { xp: number } => 'xp' in g);
+  return {
+    game: 'Chess',
+    rank: RANKS[r],
+    xp: totalXp(),
+    next: r < RANK_GOALS.length ? { ...RANKS[r + 1], xp: xpGoal?.xp ?? null } : null,
+    goals: goals.map((g) => {
+      if ('tier' in g) {
+        const ids = LESSONS.filter((x) => x.tier === g.tier);
+        const have = ids.filter((x) => lessonsDone.has(x.id)).length;
+        return { text: `${TIER_NAMES[g.tier]} lessons`, have, need: ids.length, done: have >= ids.length };
+      }
+      if ('xp' in g) return { text: 'XP', have: totalXp(), need: g.xp, done: totalXp() >= g.xp };
+      return { text: g.text, have: progress[g.key], need: g.need, done: progress[g.key] >= g.need };
+    }),
+  };
+}
+
+function renderRankLine(): void {
+  shownRank = Math.max(shownRank, rank());
+  const host = document.getElementById('rank-line');
+  if (!host) return;
+  const d = rankData();
+  coach.rankLine(host, { rank: d.rank, xp: d.xp, next: d.next?.xp ?? null }, () => openRank(false));
+}
+
+function openRank(fromLessons: boolean): void {
+  if (ui.online && !ui.online.result) return; // not in the middle of an online game
+  coach.rank(rankData(), (action) => {
     coach.close();
-    if (choice === 'new') {
-      const first = nextLesson();
-      if (first) startLesson(first.id);
-    } else if (choice === 'basics') {
-      openLessons();
-    }
+    if (action === 'lessons' || fromLessons) openLessons();
   });
 }
 
-function setLevel(next: string): void {
-  level = next;
-  saveLevel(next);
-  tellSite({ type: 'level', level: next });
+/** A game ended: count it once (online: finished and won games; local: 10+ moves). */
+function countGameEnd(): void {
+  if (ui.lesson) return;
+  const s = ui.online;
+  let amount = 0;
+  const counts: Record<string, number> = {};
+  if (s) {
+    if (!s.result || !s.gameId || ui.myColor === null || counted.has(s.gameId)) return;
+    counted.add(s.gameId);
+    amount = XP_ONLINE + (s.result.winner === ui.myColor ? XP_WIN : s.result.winner ? 0 : XP_DRAW);
+    progress.games += 1;
+    counts.games = 1;
+    if (s.result.winner === ui.myColor) {
+      progress.wins += 1;
+      counts.wins = 1;
+    }
+  } else {
+    const g = ui.game;
+    if (!g || !isOver(currentStatus()) || countedLocal.has(g) || ui.records.length < LOCAL_MIN_MOVES) return;
+    countedLocal.add(g);
+    amount = XP_LOCAL;
+  }
+  const before = shownRank;
+  progress.xp += amount;
+  saveProgress(progress);
+  tellSite({ type: 'xp', amount, counts });
+  coach.xp(amount);
+  if (rank() > before) {
+    const r = rank();
+    setTimeout(() => {
+      coach.rankUp({ game: 'Chess', rank: RANKS[r] }, (action) => {
+        coach.close();
+        if (action === 'rank') openRank(false);
+      });
+    }, 1200);
+  }
+  renderRankLine();
+}
+
+function showWelcome(): void {
+  markWelcomed();
+  coach.welcome({ game: 'Chess', ranks: RANKS }, (action) => {
+    coach.close();
+    if (action === 'start') {
+      const first = nextLesson();
+      if (first) startLesson(first.id);
+    }
+  });
 }
 
 function renderLessonButton(): void {
@@ -1229,27 +1337,35 @@ function renderLessonButton(): void {
 
 /**
  * At start-up: send progress made while signed out, bring in the account's,
- * then the first time someone plays, ask how well they know the game.
+ * then the first time someone plays, welcome them (they start as a Sprout).
  */
 async function maybeStartLessons(): Promise<void> {
   for (const id of lessonsDone) tellSite({ type: 'lesson-done', id });
-  if (level) tellSite({ type: 'level', level });
   if (practiceDoneHere()) tellSite({ type: 'practice-done' });
   const account = await askSite();
   if (account) {
     for (const id of account.lessons) if (id in LESSON_BY_ID) lessonsDone.add(id);
     saveLessons(lessonsDone);
-    if (level === null && SKILLS.some((k) => k.id === account.level)) {
-      level = account.level;
-      saveLevel(level!);
+    progress.games = Math.max(progress.games, account.games);
+    progress.wins = Math.max(progress.wins, account.wins);
+    if (account.xp !== null) {
+      // played while signed out (or offline): the account gets it now (200 a report at most)
+      let extra = progress.xp - account.xp;
+      while (extra > 0) {
+        tellSite({ type: 'xp', amount: Math.min(extra, 200) });
+        extra -= 200;
+      }
+      progress.xp = Math.max(progress.xp, account.xp);
     }
+    saveProgress(progress);
   }
-  if (level === null && (account?.done || practiceDoneHere())) setLevel('basics'); // did the old practice
+  renderRankLine();
+  const welcomed = welcomedHere() || lessonsDone.size > 0 || progress.xp > 0;
   if (wantLessons) {
     wantLessons = false;
     openLessons();
-  } else if (level === null && !ui.online && ui.records.length === 0 && !coach.isOpen()) {
-    showLevelPicker();
+  } else if (!welcomed && !ui.online && ui.records.length === 0 && !coach.isOpen()) {
+    showWelcome();
   }
 }
 
@@ -1260,7 +1376,7 @@ let wantLessons = onOpenLessons(() => {
 
 // ── Tips during a real game (Sprout and Spud players, each tip once) ──
 function tip(id: string, text: string): void {
-  if (tipsSeen.has(id) || (level !== 'new' && level !== 'basics') || ui.lesson) return;
+  if (tipsSeen.has(id) || rank() === 2 || ui.lesson) return;
   tipsSeen.add(id);
   saveTips(tipsSeen);
   coach.tip(text);
