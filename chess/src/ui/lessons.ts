@@ -11,6 +11,8 @@
 //    mate    checkmate within `within` moves
 //    line    play exactly these moves (Black answers in between)
 //    premove play a move, then queue the next one while Black is thinking
+//    stalemate  reach stalemate within `within` moves: Black stuck after your
+//               move, or you stuck after Black's answer (saving a lost game)
 //  Black answers with `replies` (UCI moves, one per White move) when given,
 //  otherwise by a simple rule (see blackReply).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,7 +30,8 @@ export type Goal =
   | { kind: 'stars'; stars: string[] }
   | { kind: 'mate'; within: number }
   | { kind: 'line'; moves: string[] }
-  | { kind: 'premove'; first: string };
+  | { kind: 'premove'; first: string }
+  | { kind: 'stalemate'; within: number };
 
 export interface LessonStep {
   fen: string;
@@ -177,12 +180,12 @@ export const LESSONS: Lesson[] = [
         demo: ['a1a8'],
       },
       {
-        fen: 'k7/8/1K6/8/8/8/8/7Q w - - 0 1',
+        fen: 'k7/8/1K6/8/8/8/7Q/8 w - - 0 1',
         goal: 'Mate in one with the queen. Your king covers some escape squares for you.',
         why: 'King and queen together: the queen gives check, the king guards the escape squares.',
         check: { kind: 'mate', within: 1 },
         retry: 'Not mate. Where can the black king still go?',
-        demo: ['h1h8'],
+        demo: ['h2h8'],
       },
     ],
   },
@@ -248,11 +251,30 @@ export const LESSONS: Lesson[] = [
     steps: [
       {
         fen: '7k/8/6K1/8/8/8/8/5Q2 w - - 0 1',
-        goal: 'Mate in one. Careful: if Black has no legal move but isn’t in check, it’s <b>stalemate</b>, and that’s a draw!',
-        why: 'Games are also drawn by repeating the same position three times, 50 moves with no capture or pawn move, or too little material to mate.',
+        goal: 'The black king can only go to g8. Take that square away <b>without</b> giving check: Black then has no legal move but isn’t in check. That’s <b>stalemate</b>. Make one, to see it.',
+        why: 'Stalemate is a draw, however far ahead you are. Remember the picture: a king with no moves, and no check.',
+        check: { kind: 'stalemate', within: 1 },
+        retry: 'Black can still move. Guard g8 with the queen, without checking the king.',
+        demo: ['f1f7'],
+        focus: ['g8'],
+      },
+      {
+        fen: '7k/5K2/8/6Q1/8/8/8/8 w - - 0 1',
+        goal: 'Now win it: mate in one. One quiet queen move looks strong but leaves Black with no move and no check. Don’t fall for it!',
+        why: 'Before a quiet move in a winning ending, ask: does Black still have a legal move? If not, it had better be check.',
         check: { kind: 'mate', within: 1 },
         retry: 'Not mate. Give check so the king has nowhere to go.',
-        demo: ['f1f8'],
+        demo: ['g5h5'],
+      },
+      {
+        fen: '7k/6pp/8/3Q4/8/p7/P1q5/K7 w - - 0 1',
+        goal: 'You’re lost: Black threatens Qb2, mate. But your king and pawn can’t move. Give your queen away <b>with check</b>, so Black must take it: then you have no legal move, and it’s stalemate!',
+        why: 'When you’re losing, look for stalemate: a king with no moves is a chance to save the game. Games are also drawn by the same position three times, 50 moves with no capture or pawn move, or too little material to mate.',
+        check: { kind: 'stalemate', within: 1 },
+        retry: 'Not stalemate. Give your queen away with check, so Black’s only answer is to take it.',
+        demo: ['d5g8'],
+        replies: ['h8g8'],
+        focus: ['a1'],
       },
     ],
   },
@@ -516,10 +538,23 @@ export function judge(
       if (moveToUci(move) !== c.moves[whiteMoves - 1]) return { kind: 'fail', note: step.retry };
       return whiteMoves >= c.moves.length ? { kind: 'done' } : { kind: 'go-on' };
     }
+    case 'stalemate':
+      if (stalemate) return { kind: 'done' };
+      if (after?.kind === 'checkmate') return { kind: 'fail', note: 'That’s checkmate: great in a real game! Here, aim for stalemate.' };
+      return { kind: 'go-on' }; // Black answers; afterReply decides
     case 'premove':
       if (whiteMoves === 1) return moveToUci(move) === c.first ? { kind: 'go-on' } : { kind: 'fail', note: `First play ${c.first.slice(0, 2)}-${c.first.slice(2)}.` };
       return viaPremove ? { kind: 'done' } : { kind: 'fail', note: step.retry };
   }
+}
+
+/** After Black's answer (White to move again): did that end the step? */
+export function afterReply(step: LessonStep, game: ChessGame, whiteMoves: number): Verdict {
+  const c = step.check;
+  if (c.kind !== 'stalemate') return { kind: 'go-on' };
+  const now = game.status();
+  if (now.kind === 'stalemate') return { kind: 'done' };
+  return whiteMoves >= c.within ? { kind: 'fail', note: step.retry } : { kind: 'go-on' };
 }
 
 /** Did Black's answer spoil the step (it took your queen or rook)? */
