@@ -97,6 +97,7 @@
   backdrop-filter: blur(3px);
 }
 .coach-card {
+  box-sizing: border-box;
   width: min(460px, 100%);
   max-height: 100%;
   overflow: auto;
@@ -160,6 +161,20 @@
   display: grid; place-items: center; font-size: 12px; font-weight: 900;
 }
 .coach-lesson.done .coach-check { background: var(--coach-good); border-color: var(--coach-good); color: #1c2a08; }
+/* a tier that isn't open yet (Tetris Advanced: after 10 Sprints) */
+.coach-tier--locked h3 { color: var(--coach-muted); }
+.coach-lesson.locked { opacity: 0.55; cursor: not-allowed; }
+.coach-lesson.locked:hover { border-color: var(--coach-line); }
+.coach-lesson.locked:not(.done) .coach-check { border: none; font-size: 13px; }
+.coach-lock {
+  margin-top: 8px; padding: 10px 12px; border-radius: 10px;
+  border: 1px dashed var(--coach-line); background: var(--coach-bg2);
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 10px;
+}
+.coach-lock p { grid-column: 1 / -1; margin: 0; font-size: 13.5px; font-weight: 600; }
+.coach-lock small { color: var(--coach-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.coach-progress { height: 8px; border-radius: 99px; background: var(--coach-line); overflow: hidden; }
+.coach-progress span { display: block; height: 100%; border-radius: inherit; background: var(--coach-accent); }
 
 .coach-done {
   width: 64px; height: 64px; margin: 0 auto 10px; border-radius: 50%;
@@ -210,4 +225,29 @@
 @media (prefers-reduced-motion: reduce) {
   .coach-card, .coach-tip { animation: none; }
   .coach-key { transition: none; }
+}
+
+/* ── Layers over the game keep their own size ──
+   The website zooms a game to fit its frame (up to 2× in fullscreen) and sets
+   --fit-zoom; these fixed layers undo it, so the lessons list always fits the
+   screen and its buttons land where they look. */
+.coach-panel,
+.coach-tip,
+.coach-key { zoom: calc(1 / var(--fit-zoom, 1)); }
+
+/* ── Scrollbars: ours, not the browser's ── */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--coach-line);
+  border: 3px solid transparent;
+  border-radius: 99px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--coach-accent) 70%, var(--coach-line)); }
+::-webkit-scrollbar-thumb:active { background-color: var(--coach-accent); }
+::-webkit-scrollbar-button { display: none; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--coach-line) transparent; }
 }
