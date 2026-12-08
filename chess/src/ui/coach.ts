@@ -91,7 +91,7 @@ function showBar(d: BarData, onAction: Handler): void {
     <p class="coach-note" aria-live="polite"></p>
     <div class="coach-actions">
       ${d.demo ? '<button type="button" class="coach-btn coach-btn--main" data-coach="demo">▶ Show me</button>' : ''}
-      <button type="button" class="coach-btn" data-coach="restart">↺ Restart step</button>
+      <button type="button" class="coach-btn" data-coach="restart" title="Restart this step">↺ Restart</button>
       <button type="button" class="coach-btn" data-coach="exit">✕ Exit</button>
     </div>`;
   bar.hidden = false;
