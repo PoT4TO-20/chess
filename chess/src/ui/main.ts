@@ -55,7 +55,7 @@ import {
   savedTips,
   tellSite,
 } from './practice';
-import { BASICS, LESSONS, LESSON_BY_ID, type Lesson, TIERS, blackReply, judge, spoiled } from './lessons';
+import { BASICS, LESSONS, LESSON_BY_ID, type Lesson, TIERS, type Verdict, afterReply, blackReply, judge, spoiled } from './lessons';
 import { coach } from './coach';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
@@ -1018,19 +1018,7 @@ function lessonMoved(move: Move, after: GameStatus | null): void {
   l.viaPremove = false;
   const verdict = judge(step, move, after, ui.game!, l.whiteMoves, l.stars, viaPremove);
   if (verdict.kind !== 'go-on') {
-    l.busy = true;
-    l.premoveOpen = false;
-    if (l.demo) {
-      // "Show me" is over: the player's turn
-      lessonTimer = setTimeout(() => loadStep('Your turn!', true), 1300);
-    } else if (verdict.kind === 'done') {
-      coach.good(['Nice!', 'Well done!', 'Great!', 'That’s it!'][Math.floor(Math.random() * 4)]);
-      lessonTimer = setTimeout(nextStep, STEP_PAUSE_MS);
-    } else {
-      coach.bad(verdict.note);
-      lessonTimer = setTimeout(() => loadStep(verdict.note), RETRY_PAUSE_MS);
-    }
-    render();
+    stepOver(verdict);
     return;
   }
   // Black answers (in a premove step it "thinks" a while, so you can queue one)
@@ -1040,6 +1028,24 @@ function lessonMoved(move: Move, after: GameStatus | null): void {
   render();
   lessonTimer = setTimeout(blackAnswers, premoveStep ? 2400 : 550);
   if (l.demo && premoveStep) demoTimer = setTimeout(demoTick, 900);
+}
+
+/** The step ended (done or failed), after White's move or Black's answer. */
+function stepOver(verdict: Verdict): void {
+  const l = ui.lesson!;
+  l.busy = true;
+  l.premoveOpen = false;
+  if (l.demo) {
+    // "Show me" is over: the player's turn
+    lessonTimer = setTimeout(() => loadStep('Your turn!', true), 1300);
+  } else if (verdict.kind === 'done') {
+    coach.good(['Nice!', 'Well done!', 'Great!', 'That’s it!'][Math.floor(Math.random() * 4)]);
+    lessonTimer = setTimeout(nextStep, STEP_PAUSE_MS);
+  } else if (verdict.kind === 'fail') {
+    coach.bad(verdict.note);
+    lessonTimer = setTimeout(() => loadStep(verdict.note), RETRY_PAUSE_MS);
+  }
+  render();
 }
 
 function blackAnswers(): void {
@@ -1059,6 +1065,11 @@ function blackAnswers(): void {
   if (ruined) {
     coach.bad(ruined);
     lessonTimer = setTimeout(() => loadStep(ruined), RETRY_PAUSE_MS);
+    return;
+  }
+  const verdict = afterReply(step, g, l.whiteMoves);
+  if (verdict.kind !== 'go-on') {
+    stepOver(verdict);
     return;
   }
   if (ui.lesson === l && l.demo && !l.busy) demoTimer = setTimeout(demoTick, 700);
