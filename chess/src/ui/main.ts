@@ -43,14 +43,20 @@ import { applySlides, clearSlides, queueSlide } from './slides';
 import { type SoundKind, isMuted, playSound, setMuted, unlockAudio } from './sound';
 import { KEY_ACTIONS, type KeyAction, actionFor, bindKey, bindings, keyName, keyOf, resetKeys } from './keys';
 import {
-  PRACTICE,
-  askSiteIfDone,
+  askSite,
   markPracticeDone,
-  markPracticeSkipped,
+  onOpenLessons,
   practiceDoneHere,
-  practiceSkipped,
+  saveLessons,
+  saveLevel,
+  saveTips,
+  savedLessons,
+  savedLevel,
+  savedTips,
   tellSite,
 } from './practice';
+import { BASICS, LESSONS, LESSON_BY_ID, type Lesson, TIERS, blackReply, judge, spoiled } from './lessons';
+import { coach } from './coach';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
 let droppedByDrag = false;
@@ -100,12 +106,29 @@ const ui = {
   online: null as OnlineSession | null,
   /** Resign needs a second click to confirm. */
   resignArmed: false,
-  /**
-   * Practice: the step (0-based) and what's showing. `wait` blocks the board
-   * while a right move moves on or a wrong one is taken back.
-   */
-  practice: null as { step: number; note: string; tone: '' | 'good' | 'bad'; wait: boolean; finished: boolean } | null,
+  /** The lesson being played (as White), or null. See "Lessons" below. */
+  lesson: null as LessonState | null,
 };
+
+interface LessonState {
+  lesson: Lesson;
+  /** The step (0-based). */
+  index: number;
+  /** White moves played in this step. */
+  whiteMoves: number;
+  /** Stars still to collect (square names). */
+  stars: Set<string>;
+  /** The board is waiting: Black is answering, or the step just ended. */
+  busy: boolean;
+  /** Black is thinking in a premove step: White may queue a premove. */
+  premoveOpen: boolean;
+  /** The move being judged came from a premove. */
+  viaPremove: boolean;
+  /** "Show me" is playing: White's moves still to come. */
+  demo: string[] | null;
+  /** The lesson is finished (the "Lesson complete" card is up). */
+  finished: boolean;
+}
 
 // Problems reported by the engine, shown in the notice box.
 const todos = new Set<string>();
@@ -198,14 +221,14 @@ function onlineReady(): boolean {
 
 /** May this browser make a real move for `turn` right now? */
 function canMoveNow(turn: Color): boolean {
-  if (ui.practice) return turn === 'w' && !ui.practice.wait && !ui.practice.finished;
+  if (ui.lesson) return turn === 'w' && !ui.lesson.busy && !ui.lesson.demo && !ui.lesson.finished;
   if (!ui.online) return true; // hotseat
   return ui.myColor === turn && onlineReady();
 }
 
 /** The color that can queue premoves while `turn` is to move, if any. */
 function premoverColor(turn: Color): Color | null {
-  if (ui.practice) return null;
+  if (ui.lesson) return ui.lesson.premoveOpen && !ui.lesson.demo ? 'w' : null;
   if (!ui.online) return other(turn); // hotseat: the side that's waiting
   if (ui.myColor === null || ui.myColor === turn || !onlineReady()) return null;
   return ui.myColor;
@@ -303,6 +326,12 @@ function render(): void {
         cell.append(marker);
       }
 
+      if (ui.lesson) {
+        const name = squareName(sq);
+        if (ui.lesson.stars.has(name)) cell.classList.add('star');
+        if (lessonStep()?.focus?.includes(name)) cell.classList.add('focus');
+      }
+
       if (col === 0) cell.append(coord('rank', String(rank + 1)));
       if (row === 7) cell.append(coord('file', FILES[file]));
       if (piece) cell.append(pieceEl(piece));
@@ -316,14 +345,14 @@ function render(): void {
   renderPlayers(turn, over);
   renderStatus(turn, status);
   renderMoves();
-  renderPractice();
+  renderLessonButton();
   renderResult(status);
   renderPromotion();
   renderNotice();
   renderOnlinePanel(ui.online, ui.resignArmed);
   renderClocks(ui.online);
 
-  undoBtn.disabled = !g || ui.records.length === 0 || ui.online !== null;
+  undoBtn.disabled = !g || ui.records.length === 0 || ui.online !== null || ui.lesson !== null;
   undoBtn.title = ui.online ? 'Undo is off in online games' : 'Undo (Ctrl+Z)';
   soundBtn.setAttribute('aria-pressed', String(!isMuted()));
   soundBtn.classList.toggle('is-muted', isMuted());
@@ -553,7 +582,7 @@ function renderResult(status: GameStatus | null): void {
     resultEl.hidden = false;
     return;
   }
-  if (!status || status.kind === 'playing' || ui.resultDismissed || ui.practice) {
+  if (!status || status.kind === 'playing' || ui.resultDismissed || ui.lesson) {
     resultEl.hidden = true;
     return;
   }
@@ -645,7 +674,7 @@ function renderNotice(): void {
 
 function newGame(): void {
   leaveOnline();
-  ui.practice = null;
+  endLesson();
   actionErrors = [];
   ui.records = [];
   ui.selected = null;
@@ -669,7 +698,7 @@ function newGame(): void {
 
 function undo(): void {
   const g = ui.game;
-  if (!g || ui.records.length === 0 || ui.online || ui.practice) return;
+  if (!g || ui.records.length === 0 || ui.online || ui.lesson) return;
   actionErrors = [];
   try {
     g.undo();
@@ -805,6 +834,7 @@ function flushPremove(): void {
   if (pending.queue.length === 0) ui.premoves = null;
   const move = legalFrom(next.from).find((m) => m.to === next.to && m.promotion === next.promotion);
   if (move) {
+    if (ui.lesson) ui.lesson.viaPremove = true;
     commit(move, { animate: false }); // already drawn on its premove square
   } else {
     ui.premoves = null; // the position changed under it: drop the whole queue
@@ -870,118 +900,388 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
   ui.resultDismissed = false;
   render();
   flushPremove();
-  if (ui.practice && !remote) practiceMoved(move, after);
+  if (ui.lesson && !remote) lessonMoved(move, after);
+  else if (!ui.lesson) tipsAfterMove(move, after, remote);
 }
 
-// ── Practice ────────────────────────────────────────────────────────────────
+// ── Lessons ─────────────────────────────────────────────────────────────────
+// The tutorials (ui/lessons.ts has their positions and goals), played as White.
+// Each step waits for what it asks; a wrong move is taken back. Black answers
+// by itself. "Show me" plays the step first. Finished lessons and the skill
+// level the player picked are kept in this browser and, through the website,
+// on their account. The look (bar, lists, cards, tips) is ui/coach.ts.
 
-const practiceEl = $('#practice');
+const lessonHost = $('#practice');
+coach.init(lessonHost);
 
-/** Set up practice step `step` (0-based) on its own position. */
-function practiceLoad(step: number, note = '', tone: '' | 'good' | 'bad' = ''): void {
-  const fen = PRACTICE[step].fen;
-  let game: ChessGame;
+const SKILLS = [
+  { id: 'new', emoji: '🌱', label: 'Sprout', blurb: 'I’ve never played chess', what: 'We’ll start with how each piece moves.' },
+  { id: 'basics', emoji: '🥔', label: 'Spud', blurb: 'I know the rules', what: 'Skip ahead to openings, forks and pins.' },
+  { id: 'pro', emoji: '🔥', label: 'Hot Potato', blurb: 'I play a lot', what: 'Straight to the game. Checkmate techniques are waiting when you want them.' },
+];
+/** Which tiers each level is pointed to first. */
+const LEVEL_TIERS: Record<string, Lesson['tier'][]> = {
+  new: ['basics', 'smarter', 'advanced'],
+  basics: ['smarter', 'advanced', 'basics'],
+  pro: ['advanced', 'smarter', 'basics'],
+};
+const STEP_PAUSE_MS = 900;
+const RETRY_PAUSE_MS = 1600;
+
+const lessonsDone = new Set(savedLessons().filter((id) => id in LESSON_BY_ID));
+let level: string | null = SKILLS.some((k) => k.id === savedLevel()) ? savedLevel() : null;
+const tipsSeen = new Set(savedTips());
+let lessonTimer: ReturnType<typeof setTimeout> | undefined;
+let demoTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Leave the lesson (if any) without touching the board. */
+function endLesson(): void {
+  if (!ui.lesson) return;
+  ui.lesson = null;
+  clearTimeout(lessonTimer);
+  clearTimeout(demoTimer);
+  coach.hideBar();
+  coach.close();
+}
+
+function lessonStep() {
+  const l = ui.lesson;
+  return l ? l.lesson.steps[l.index] : null;
+}
+
+function startLesson(id: string): void {
+  const lesson = LESSON_BY_ID[id];
+  if (!lesson) return;
+  coach.close();
+  newGame(); // leaves any online game and the lesson before
+  ui.lesson = {
+    lesson,
+    index: 0,
+    whiteMoves: 0,
+    stars: new Set(),
+    busy: false,
+    premoveOpen: false,
+    viaPremove: false,
+    demo: null,
+    finished: false,
+  };
+  loadStep();
+}
+
+/** Set up the current step on its own position (again). */
+function loadStep(note = '', good = false): void {
+  const l = ui.lesson;
+  if (!l) return;
+  clearTimeout(lessonTimer);
+  clearTimeout(demoTimer);
+  const step = l.lesson.steps[l.index];
   try {
-    game = new Game(fen);
+    ui.game = new Game(step.fen);
   } catch (err) {
-    console.error('Practice needs the engine to load positions', err);
+    console.error('Lessons need the engine to load positions', err);
     newGame();
     return;
   }
-  ui.game = game;
   ui.records = [];
   ui.selected = null;
   ui.selectedIsPremove = false;
   ui.promotion = null;
   ui.premoves = null;
   ui.flipped = false;
-  ui.practice = { step, note, tone, wait: false, finished: false };
+  l.whiteMoves = 0;
+  l.stars = new Set(step.check.kind === 'stars' ? step.check.stars : []);
+  l.busy = false;
+  l.premoveOpen = false;
+  l.viaPremove = false;
+  l.demo = null;
   clearSlides();
+  coach.bar(
+    { lesson: l.lesson.title, step: l.index + 1, steps: l.lesson.steps.length, goal: step.goal, why: step.why, demo: step.demo.length > 0 },
+    onCoach,
+  );
   render();
+  if (note) (good ? coach.good : coach.bad)(note);
 }
 
-function startPractice(): void {
-  if (ui.online) return; // not in the middle of an online game
-  newGame();
-  practiceLoad(0);
+function onCoach(action: string): void {
+  if (action === 'demo') startDemo();
+  else if (action === 'restart') loadStep();
+  else if (action === 'exit') exitLesson();
 }
 
-const PRACTICE_PAUSE_MS = 900;
-
-function practiceMoved(move: Move, after: GameStatus | null): void {
-  const p = ui.practice!;
-  const step = PRACTICE[p.step];
-  p.wait = true;
-  if (step.done(move, after)) {
-    p.note = p.step + 1 < PRACTICE.length ? 'Well done!' : '';
-    p.tone = 'good';
+/** A White move in a lesson (by the player, a premove or "Show me"). */
+function lessonMoved(move: Move, after: GameStatus | null): void {
+  const l = ui.lesson!;
+  const step = l.lesson.steps[l.index];
+  l.whiteMoves++;
+  const viaPremove = l.viaPremove;
+  l.viaPremove = false;
+  const verdict = judge(step, move, after, ui.game!, l.whiteMoves, l.stars, viaPremove);
+  if (verdict.kind !== 'go-on') {
+    l.busy = true;
+    l.premoveOpen = false;
+    if (l.demo) {
+      // "Show me" is over: the player's turn
+      lessonTimer = setTimeout(() => loadStep('Your turn!', true), 1300);
+    } else if (verdict.kind === 'done') {
+      coach.good(['Nice!', 'Well done!', 'Great!', 'That’s it!'][Math.floor(Math.random() * 4)]);
+      lessonTimer = setTimeout(nextStep, STEP_PAUSE_MS);
+    } else {
+      coach.bad(verdict.note);
+      lessonTimer = setTimeout(() => loadStep(verdict.note), RETRY_PAUSE_MS);
+    }
     render();
-    setTimeout(() => {
-      if (ui.practice !== p) return; // left practice meanwhile
-      if (p.step + 1 < PRACTICE.length) practiceLoad(p.step + 1);
-      else finishPractice();
-    }, PRACTICE_PAUSE_MS);
-  } else {
-    p.note = step.retry;
-    p.tone = 'bad';
-    render();
-    setTimeout(() => {
-      if (ui.practice !== p) return;
-      practiceLoad(p.step, step.retry, 'bad');
-    }, PRACTICE_PAUSE_MS);
-  }
-}
-
-function finishPractice(): void {
-  const p = ui.practice;
-  if (!p) return;
-  p.finished = true;
-  p.wait = false;
-  markPracticeDone();
-  tellSite({ type: 'practice-done' });
-  playSound('check');
-  render();
-}
-
-function skipPractice(): void {
-  if (!ui.practice?.finished) markPracticeSkipped();
-  newGame();
-}
-
-function renderPractice(): void {
-  const p = ui.practice;
-  practiceEl.hidden = !p;
-  const practiceBtn = document.querySelector<HTMLButtonElement>('[data-action="practice"]');
-  if (practiceBtn) practiceBtn.hidden = !!ui.online || !!p;
-  if (!p) return;
-  const stepEl = practiceEl.querySelector('.practice-step')!;
-  const textEl = practiceEl.querySelector('.practice-text')!;
-  const exitBtn = practiceEl.querySelector<HTMLButtonElement>('[data-action="practice-exit"]')!;
-  const skipBtn = practiceEl.querySelector<HTMLButtonElement>('[data-action="practice-skip"]')!;
-  if (p.finished) {
-    stepEl.textContent = 'PRACTICE COMPLETE';
-    textEl.textContent = 'You know the moves: pawns, captures, castling and checkmate. Now play a real game!';
-    textEl.className = 'practice-text is-good';
-  } else {
-    stepEl.textContent = `STEP ${p.step + 1} OF ${PRACTICE.length}`;
-    const task = PRACTICE[p.step].text;
-    textEl.textContent = p.note && p.wait ? p.note : p.note ? `${p.note} ${task}` : task;
-    textEl.className = `practice-text${p.tone ? ` is-${p.tone}` : ''}`;
-  }
-  exitBtn.hidden = !p.finished;
-  skipBtn.hidden = p.finished;
-}
-
-/** On first visit, open practice by itself (unless done here, on the account, or skipped this visit). */
-async function maybeStartPractice(): Promise<void> {
-  if (practiceDoneHere()) {
-    tellSite({ type: 'practice-done' }); // finished while signed out: the site saves it once signed in
     return;
   }
-  if (practiceSkipped()) return;
-  const doneOnAccount = await askSiteIfDone();
-  if (doneOnAccount || ui.online || ui.records.length > 0) return;
-  startPractice();
+  // Black answers (in a premove step it "thinks" a while, so you can queue one)
+  const premoveStep = step.check.kind === 'premove';
+  l.busy = true;
+  l.premoveOpen = premoveStep;
+  render();
+  lessonTimer = setTimeout(blackAnswers, premoveStep ? 2400 : 550);
+  if (l.demo && premoveStep) demoTimer = setTimeout(demoTick, 900);
+}
+
+function blackAnswers(): void {
+  const l = ui.lesson;
+  const g = ui.game;
+  if (!l || !g) return;
+  const step = l.lesson.steps[l.index];
+  const reply = blackReply(step, g, l.whiteMoves);
+  if (!reply) {
+    loadStep('Black has no moves left. Try again.');
+    return;
+  }
+  const ruined = spoiled(step, reply);
+  l.busy = !!ruined;
+  l.premoveOpen = false;
+  commit(reply, { remote: true }); // (a queued premove plays right after it)
+  if (ruined) {
+    coach.bad(ruined);
+    lessonTimer = setTimeout(() => loadStep(ruined), RETRY_PAUSE_MS);
+    return;
+  }
+  if (ui.lesson === l && l.demo && !l.busy) demoTimer = setTimeout(demoTick, 700);
+}
+
+function nextStep(): void {
+  const l = ui.lesson;
+  if (!l) return;
+  if (l.index + 1 < l.lesson.steps.length) {
+    l.index++;
+    loadStep();
+  } else {
+    finishLesson();
+  }
+}
+
+// ── "Show me" ──
+function startDemo(): void {
+  const l = ui.lesson;
+  if (!l) return;
+  loadStep();
+  l.demo = [...l.lesson.steps[l.index].demo];
+  coach.good('Watch…');
+  render();
+  demoTimer = setTimeout(demoTick, 700);
+}
+
+/** Show the next demo move: pick the piece up, then play it (or queue it as a premove). */
+function demoTick(): void {
+  const l = ui.lesson;
+  const g = ui.game;
+  if (!l?.demo || !g) return;
+  const text = l.demo.shift();
+  if (!text) {
+    loadStep('Your turn!', true);
+    return;
+  }
+  const from = sqOf(text.slice(0, 2));
+  const to = sqOf(text.slice(2, 4));
+  const promotion = (text[4] as PieceType | undefined) ?? undefined;
+  if (l.premoveOpen) {
+    // Black is thinking: queue it, like a player dragging a premove
+    ui.premoves = { color: 'w', queue: [{ from, to, promotion }] };
+    queueSlide(from, to);
+    render();
+    return;
+  }
+  ui.selected = from;
+  render();
+  demoTimer = setTimeout(() => {
+    if (ui.lesson !== l || ui.game !== g) return;
+    const move = legalFrom(from).find((m) => m.to === to && (m.promotion ?? undefined) === promotion);
+    ui.selected = null;
+    if (move) commit(move);
+    else loadStep('Your turn!', true);
+  }, 650);
+}
+
+const sqOf = (name: string): Square => (Number(name[1]) - 1) * 8 + FILES.indexOf(name[0]);
+
+// ── Finishing, the lessons list and the level picker ──
+function finishLesson(): void {
+  const l = ui.lesson;
+  if (!l) return;
+  l.finished = true;
+  l.busy = true;
+  coach.hideBar();
+  const id = l.lesson.id;
+  lessonsDone.add(id);
+  saveLessons(lessonsDone);
+  tellSite({ type: 'lesson-done', id });
+  if (BASICS.every((b) => lessonsDone.has(b))) {
+    markPracticeDone();
+    tellSite({ type: 'practice-done' });
+  }
+  playSound('check');
+  render();
+  const next = nextLesson(id);
+  coach.complete({ title: l.lesson.title, next: next ? { title: next.title } : null }, (action) => {
+    coach.close();
+    if (action === 'next' && next) startLesson(next.id);
+    else if (action === 'lessons') openLessons();
+    else newGame();
+  });
+}
+
+/** The first lesson not done yet, in the order that suits the level; right after one, its tier first. */
+function nextLesson(after?: string): Lesson | null {
+  let tiers = LEVEL_TIERS[level ?? 'new'];
+  if (after) {
+    const tier = LESSON_BY_ID[after].tier;
+    tiers = [tier, ...tiers.filter((t) => t !== tier)];
+  }
+  for (const tier of tiers) {
+    const found = LESSONS.find((x) => x.tier === tier && !lessonsDone.has(x.id) && x.id !== after);
+    if (found) return found;
+  }
+  return null;
+}
+
+function exitLesson(): void {
+  newGame();
+  openLessons();
+}
+
+function openLessons(): void {
+  if (ui.online) return; // not in the middle of an online game
+  if (level === null) {
+    showLevelPicker();
+    return;
+  }
+  const skill = SKILLS.find((k) => k.id === level)!;
+  const next = nextLesson();
+  coach.lessons(
+    {
+      game: 'Chess',
+      level: { emoji: skill.emoji, label: skill.label },
+      next: next ? { id: next.id, title: next.title } : null,
+      tiers: TIERS.map(([tier, name, blurb]) => ({
+        name,
+        blurb,
+        lessons: LESSONS.filter((x) => x.tier === tier).map((x) => ({ id: x.id, title: x.title, done: lessonsDone.has(x.id) })),
+      })),
+    },
+    (action) => {
+      if (action.startsWith('start:')) startLesson(action.slice(6));
+      else if (action === 'level') showLevelPicker();
+      else coach.close();
+    },
+  );
+}
+
+function showLevelPicker(): void {
+  coach.levels({ game: 'Chess', levels: SKILLS }, (choice) => {
+    if (!SKILLS.some((k) => k.id === choice)) return;
+    setLevel(choice);
+    coach.close();
+    if (choice === 'new') {
+      const first = nextLesson();
+      if (first) startLesson(first.id);
+    } else if (choice === 'basics') {
+      openLessons();
+    }
+  });
+}
+
+function setLevel(next: string): void {
+  level = next;
+  saveLevel(next);
+  tellSite({ type: 'level', level: next });
+}
+
+function renderLessonButton(): void {
+  const btn = document.querySelector<HTMLButtonElement>('[data-action="lessons"]');
+  if (btn) btn.hidden = !!ui.online;
+}
+
+/**
+ * At start-up: send progress made while signed out, bring in the account's,
+ * then the first time someone plays, ask how well they know the game.
+ */
+async function maybeStartLessons(): Promise<void> {
+  for (const id of lessonsDone) tellSite({ type: 'lesson-done', id });
+  if (level) tellSite({ type: 'level', level });
+  if (practiceDoneHere()) tellSite({ type: 'practice-done' });
+  const account = await askSite();
+  if (account) {
+    for (const id of account.lessons) if (id in LESSON_BY_ID) lessonsDone.add(id);
+    saveLessons(lessonsDone);
+    if (level === null && SKILLS.some((k) => k.id === account.level)) {
+      level = account.level;
+      saveLevel(level!);
+    }
+  }
+  if (level === null && (account?.done || practiceDoneHere())) setLevel('basics'); // did the old practice
+  if (wantLessons) {
+    wantLessons = false;
+    openLessons();
+  } else if (level === null && !ui.online && ui.records.length === 0 && !coach.isOpen()) {
+    showLevelPicker();
+  }
+}
+
+/** "Open the lessons" from the game page (now, or once the start-up check is done). */
+let wantLessons = onOpenLessons(() => {
+  if (!ui.online) openLessons();
+});
+
+// ── Tips during a real game (Sprout and Spud players, each tip once) ──
+function tip(id: string, text: string): void {
+  if (tipsSeen.has(id) || (level !== 'new' && level !== 'basics') || ui.lesson) return;
+  tipsSeen.add(id);
+  saveTips(tipsSeen);
+  coach.tip(text);
+}
+
+/** After a move in a real game: check, and a piece left hanging. */
+function tipsAfterMove(move: Move, after: GameStatus | null, remote: boolean): void {
+  const g = ui.game;
+  if (!g || !after || after.kind !== 'playing') return;
+  const me = ui.online ? ui.myColor : null;
+  if (after.inCheck && (me === null || safe(() => g.turn(), 'w') === me)) {
+    tip('check', 'You’re in check! Only moves that get your king out are allowed: move the king, block the attack, or take the attacker.');
+  }
+  // the side that just moved: did it leave a piece (knight or better) where it can be taken for free?
+  if (remote || tipsSeen.has('hanging')) return;
+  const mover = safe(() => g.pieceAt(move.to)?.color, undefined);
+  if (!mover) return;
+  for (const capture of safe(() => g.legalMoves(), [] as Move[])) {
+    if (!capture.captured || VALUE[capture.captured] < 3) continue;
+    let defended = false;
+    try {
+      g.makeMove(capture);
+      defended = g.legalMoves().some((m) => m.to === capture.to);
+      g.undo();
+    } catch {
+      return;
+    }
+    if (!defended) {
+      tip('hanging', `Careful: your ${PIECE_NAME[capture.captured]} on ${squareName(capture.to)} can be taken for free. Before each move, check what your opponent can capture.`);
+      return;
+    }
+  }
 }
 
 // ── Keys ────────────────────────────────────────────────────────────────────
@@ -1047,6 +1347,7 @@ function saveToken(gameId: string, token: string): void {
 /** Start an online session. `hello` is the first message (create or join). */
 function startOnline(hello: ClientMessage, gameId: string | null): void {
   leaveOnline();
+  endLesson();
   const session: OnlineSession = {
     client: null!,
     gameId,
@@ -1068,6 +1369,7 @@ function startOnline(hello: ClientMessage, gameId: string | null): void {
   };
   ui.online = session;
   ui.myColor = null;
+  tip('clock', 'Online, your clock only runs on your turn. While you wait, you can drag your next move: it’s queued as a premove and plays the moment your opponent has moved.');
   ui.premoves = null;
   ui.resultDismissed = false;
   ui.resignArmed = false;
@@ -1372,14 +1674,8 @@ document.addEventListener('click', (e) => {
   }
   const action = (e.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
   switch (action) {
-    case 'practice':
-      startPractice();
-      break;
-    case 'practice-skip':
-      skipPractice();
-      break;
-    case 'practice-exit':
-      newGame();
+    case 'lessons':
+      openLessons();
       break;
     case 'keys-reset':
       capturing = null;
@@ -1542,4 +1838,4 @@ void (async () => {
     startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame), ticket: ticketOf(acct) }, linkedGame);
   }
 })();
-if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void maybeStartPractice();
+if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void maybeStartLessons();
