@@ -142,7 +142,7 @@
 .coach-level-text span { font-size: 14px; }
 .coach-level-text small { font-size: 12.5px; color: var(--coach-muted); }
 
-.coach-next { width: 100%; padding: 12px; margin-bottom: 6px; font-size: 14px; }
+.coach-next { width: 100%; padding: 12px; margin-bottom: 6px; font-size: 15px; }
 .coach-tier { margin-top: 14px; }
 .coach-tier h3 { margin: 0; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--coach-accent); display: flex; justify-content: space-between; }
 .coach-count { color: var(--coach-muted); letter-spacing: 0; }
@@ -183,7 +183,7 @@
 }
 .coach-card:has(.coach-done) { text-align: center; }
 .coach-col { display: flex; flex-direction: column; gap: 8px; }
-.coach-col .coach-btn { padding: 12px; font-size: 14px; }
+.coach-col .coach-btn { padding: 12px; font-size: 15px; } /* Next, All lessons, Play a game: one size */
 
 /* ── Tip bubble ── */
 .coach-tip {
@@ -235,11 +235,15 @@
 
 /* ── Layers over the game keep their own size ──
    The website zooms a game to fit its frame (up to 2× in fullscreen) and sets
-   --fit-zoom; these fixed layers undo it, so the lessons list always fits the
-   screen and its buttons land where they look. */
+   --fit-zoom; these layers undo it, so the lessons list always fits the screen,
+   its buttons land where they look, and the lesson bar has one size in every game.
+   Each game gives them its own colours, shapes and fonts, never its own sizes. */
+.coach-bar,
 .coach-panel,
 .coach-tip,
 .coach-key { zoom: calc(1 / var(--fit-zoom, 1)); }
+/* the lesson bar has one size in every game: its buttons stay on one line */
+.coach-bar .coach-btn { white-space: nowrap; }
 
 /* ── Scrollbars: ours, not the browser's ── */
 ::-webkit-scrollbar { width: 12px; height: 12px; }

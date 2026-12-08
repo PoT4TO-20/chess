@@ -551,6 +551,28 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .practice { flex: none; }
 .practice:empty, .practice:has(> .coach-bar[hidden]:only-child) { display: none; }
 .practice .coach-bar { box-shadow: none; }
+/* Lesson UI in the chess look: the side panel's green-black, gold and serif
+   headings. Colours, shapes and fonts only: the sizes are coach.css's, the
+   same as in the website's other games. ("html …" wins over coach.css.) */
+html:root {
+  --coach-bg: var(--panel);
+  --coach-bg2: #26302c;
+  --coach-line: var(--panel-edge);
+  --coach-text: var(--ink);
+  --coach-muted: var(--muted);
+  --coach-accent: var(--accent);
+  --coach-on-accent: var(--accent-ink);
+}
+html .coach-bar, html .coach-panel, html .coach-tip, html .coach-key,
+html .coach-btn { font-family: var(--font-ui); }
+html .coach-btn, html .coach-x, html .coach-level, html .coach-lesson { border-radius: var(--radius); }
+html .coach-bar { border-radius: var(--radius); }
+html .coach-card { border-radius: 14px; }
+html .coach-btn:hover { background: #2c3833; border-color: #3a4842; }
+html .coach-btn:active { transform: translateY(1px); }
+html .coach-btn--main, html .coach-btn--main:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); filter: none; }
+html .coach-btn--main:hover { background: #e5b252; border-color: #e5b252; }
+html .coach-h { font-family: var(--font-display); font-weight: 600; letter-spacing: 0.01em; }
 .practice-btn, .keys { flex: none; }
 .practice-btn[hidden] { display: none; }
 /* a star to collect, and the squares a step is about */
