@@ -227,6 +227,12 @@
   .coach-key { transition: none; }
 }
 
+/* The "Lesson complete" card: the board you just finished stays in view under
+   a light backdrop. A page with data-coach-top on <html> puts the card at the
+   top of the screen (over the lesson bar) instead of the middle of the board. */
+.coach-panel--complete { background: rgb(10 7 4 / 0.3); backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-coach-top] .coach-panel--complete { align-items: flex-start; padding-top: 4vh; }
+
 /* ── Layers over the game keep their own size ──
    The website zooms a game to fit its frame (up to 2× in fullscreen) and sets
    --fit-zoom; these fixed layers undo it, so the lessons list always fits the
