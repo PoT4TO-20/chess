@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryArcadeStore } from './arcade-ratings';
 import { ANYONE_AFTER_MS, MatchQueue, type QueueEntry, START_WINDOW, windowFor } from './matchmaking';
-import { SweepLobby, type SweepServerMessage, SWEEP_COUNTDOWN_MS } from './minesweeper';
+import { MIN_CLEAR_MS, SweepLobby, type SweepServerMessage, SWEEP_COUNTDOWN_MS } from './minesweeper';
 import { freshRecord } from './ratings';
 import { COUNTDOWN_MS, TetrisLobby, type TetrisServerMessage } from './tetris';
 import { signTicket } from './tickets';
@@ -226,7 +226,7 @@ describe('rated Minesweeper', () => {
     const board = '0'.repeat(256 - 40) + '1'.repeat(40);
     for (let round = 1; round <= 2; round++) {
       lobby.handle(a, { type: 'm-board', round, mines: board, start: [0, 0] });
-      vi.advanceTimersByTime(SWEEP_COUNTDOWN_MS);
+      vi.advanceTimersByTime(SWEEP_COUNTDOWN_MS + MIN_CLEAR_MS.intermediate);
       lobby.handle(b, { type: 'm-cleared' });
       vi.advanceTimersByTime(3000);
     }
