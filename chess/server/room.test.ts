@@ -272,8 +272,8 @@ describe('rated games', () => {
     const { bob } = ratedSetup();
     await vi.advanceTimersByTimeAsync(0);
     expect(bob.last('players').players).toEqual({
-      w: { name: 'Alice', rating: 800, provisional: true },
-      b: { name: 'Bob', rating: 800, provisional: true },
+      w: { name: 'Alice', rating: 800, provisional: true, rank: null, placed: 0 },
+      b: { name: 'Bob', rating: 800, provisional: true, rank: null, placed: 0 },
     });
     expect(bob.last('state')).toMatchObject({ rated: true });
   });
@@ -307,6 +307,43 @@ describe('rated games', () => {
     expect((await store.get('ub', 'blitz'))?.wins).toBe(1);
     expect(store.history.get('ua')?.[0]).toMatchObject({ result: 'loss', oppName: 'Bob', reason: 'checkmate', speed: 'blitz' });
     expect(room.snapshot('w').ratingChange).toEqual(change);
+  });
+
+  it('a phone player rated game goes to the phone league', async () => {
+    const store = memoryStore();
+    const lobby = new Lobby({ store, ticketSecret: SECRET });
+    const alice = new FakeConn();
+    const bob = new FakeConn();
+    lobby.handle(alice, { type: 'create', tc: BLITZ, color: 'w', rated: true, ticket: ticket('ua', 'Alice'), mobile: true });
+    const { gameId } = alice.last('state');
+    lobby.handle(bob, { type: 'join', gameId, ticket: ticket('ub', 'Bob'), mobile: true });
+    const room = lobby.rooms.get(gameId)!;
+    expect(room.mixed).toBe(false);
+    let ply = 0;
+    for (const uci of ['f2f3', 'e7e5', 'g2g4', 'd8h4']) lobby.handle(ply++ % 2 === 0 ? alice : bob, { type: 'move', uci, ply: ply - 1 });
+    await room.ratingDone;
+    expect(alice.last('ratings').change.w.placement).toBe(1);
+    expect((await store.get('ub', 'blitz-mobile'))?.wins).toBe(1);
+    expect(await store.get('ub', 'blitz')).toBeNull();
+  });
+
+  it('a computer player joining a phone player plays unranked', async () => {
+    const store = memoryStore();
+    const lobby = new Lobby({ store, ticketSecret: SECRET });
+    const alice = new FakeConn();
+    const bob = new FakeConn();
+    lobby.handle(alice, { type: 'create', tc: BLITZ, color: 'w', rated: true, ticket: ticket('ua', 'Alice'), mobile: true });
+    const { gameId } = alice.last('state');
+    lobby.handle(bob, { type: 'join', gameId, ticket: ticket('ub', 'Bob') });
+    const room = lobby.rooms.get(gameId)!;
+    expect(room.mixed).toBe(true);
+    expect(alice.has('mixed')).toBe(true);
+    expect(bob.last('state').mixed).toBe(true);
+    let ply = 0;
+    for (const uci of ['f2f3', 'e7e5', 'g2g4', 'd8h4']) lobby.handle(ply++ % 2 === 0 ? alice : bob, { type: 'move', uci, ply: ply - 1 });
+    expect(room.result?.reason).toBe('checkmate');
+    expect(room.ratingDone).toBeNull();
+    expect(await store.get('ub', 'blitz')).toBeNull();
   });
 
   it('aborted and casual games are not rated', async () => {

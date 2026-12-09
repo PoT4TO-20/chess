@@ -17,6 +17,7 @@ import {
   goToSignIn,
   inviteLink,
   ratingText,
+  MOBILE,
   readLobbyForm,
   renderAccount,
   renderClocks,
@@ -25,6 +26,7 @@ import {
 } from './online';
 import { type Account, fetchAccount } from '../net/account';
 import { SPEED_NAME, speedOf } from '../net/speed';
+import { rankChangeText } from '../net/ranks';
 
 /** The signed-in site account (for rated games), refreshed before creating/joining. */
 let account: Account = { kind: 'unavailable' };
@@ -379,7 +381,8 @@ function fillPlayer(el: HTMLElement, color: Color, turn: Color, over: boolean): 
   el.classList.toggle('is-active', !!ui.game && !over && turn === color);
   el.querySelector('.player-name')!.textContent = nameOf(color);
   const info = ui.online?.players[color];
-  el.querySelector('.player-rating')!.textContent = info?.rating !== undefined ? `(${ratingText(info)})` : '';
+  el.querySelector('.player-rating')!.textContent =
+    info?.rating !== undefined ? `(${ui.online?.mixed ? 'unranked' : ratingText(info)})` : '';
 
   // Pieces this player has taken from the opponent, biggest first.
   const taken = ui.records
@@ -540,7 +543,7 @@ function renderResultButton(): void {
   if (!s.connected[other(s.you)]) resultPrimaryBtn.textContent = 'Opponent left';
 }
 
-/** "Rapid rating 812 → 821 (+9)" on the result card of a rated game. */
+/** "Rapid: Division up! Wedge III (+12)" or "Placement 3/5" on the result card of a rated game. */
 function renderRatingChange(): void {
   const el = resultEl.querySelector<HTMLElement>('.result-rating')!;
   const s = ui.online;
@@ -548,6 +551,10 @@ function renderRatingChange(): void {
   if (!s?.rated || !s.result || s.result.reason === 'aborted' || !s.tc) return;
   const speed = SPEED_NAME[speedOf(s.tc)];
   el.hidden = false;
+  if (s.mixed) {
+    el.textContent = 'Computer vs phone: this game didn’t count for ranks.';
+    return;
+  }
   if (!s.ratingChange) {
     el.textContent = 'Updating ratings…';
     return;
@@ -560,13 +567,8 @@ function renderRatingChange(): void {
       const delta = document.createElement('span');
       delta.className = diff >= 0 ? 'up' : 'down';
       delta.textContent = `${diff >= 0 ? '+' : '−'}${Math.abs(diff)}`;
-      const who = s.you ? `${speed} rating` : nameOf(c);
-      return [
-        ...(i > 0 ? [' · '] : []),
-        `${who} ${ch.before} → ${ch.after}${ch.provisional ? '?' : ''} (`,
-        delta,
-        ')',
-      ];
+      const who = s.you ? speed : nameOf(c);
+      return [...(i > 0 ? [' · '] : []), `${who}: ${rankChangeText(ch) || ch.after} (`, delta, ')'];
     }),
   );
 }
@@ -1479,6 +1481,7 @@ function startOnline(hello: ClientMessage, gameId: string | null): void {
     client: null!,
     gameId,
     rated: hello.type === 'create' && hello.rated === true,
+    mixed: false,
     players: { w: null, b: null },
     ratingChange: null,
     tc: null,
@@ -1580,7 +1583,8 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
       s.ratingChange = msg.change;
       for (const c of ['w', 'b'] as Color[]) {
         const p = s.players[c];
-        if (p) s.players[c] = { ...p, rating: msg.change[c].after, provisional: msg.change[c].provisional };
+        const ch = msg.change[c];
+        if (p) s.players[c] = { ...p, rating: ch.after, provisional: ch.provisional, rank: ch.rankAfter ?? p.rank, placed: ch.placement ?? p.placed };
       }
       render();
       void refreshAccount(); // so the lobby shows your new rating
@@ -1592,6 +1596,11 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
       }
       break;
 
+    case 'mixed':
+      s.mixed = true;
+      render();
+      break;
+
     case 'presence':
       s.connected[msg.color] = msg.connected;
       if (msg.connected) s.seated[msg.color] = true;
@@ -1600,7 +1609,7 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
 
     case 'rematch':
       saveToken(msg.gameId, msg.token);
-      startOnline({ type: 'join', gameId: msg.gameId, token: msg.token }, msg.gameId);
+      startOnline({ type: 'join', gameId: msg.gameId, token: msg.token, mobile: MOBILE }, msg.gameId);
       break;
 
     case 'error':
@@ -1637,6 +1646,7 @@ function applyState(s: OnlineSession, state: GameState): void {
   s.connected = state.connected;
   // (?? defaults: an older game server doesn't send these yet)
   s.rated = state.rated ?? false;
+  s.mixed = state.mixed ?? false;
   s.players = state.players ?? { w: null, b: null };
   s.ratingChange = state.ratingChange ?? null;
   s.moves = state.moves.length;
@@ -1946,7 +1956,7 @@ async function createOnline(): Promise<void> {
       render();
       return;
     }
-    startOnline({ type: 'create', tc, color, rated, ticket }, null);
+    startOnline({ type: 'create', tc, color, rated, ticket, mobile: MOBILE }, null);
   } finally {
     createBtn.disabled = false;
   }
@@ -1962,7 +1972,7 @@ renderKeys();
 void (async () => {
   const acct = await refreshAccount(); // also shows the Rated switch if the site has accounts
   if (linkedGame) {
-    startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame), ticket: ticketOf(acct) }, linkedGame);
+    startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame), ticket: ticketOf(acct), mobile: MOBILE }, linkedGame);
   }
 })();
 if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void maybeStartLessons();

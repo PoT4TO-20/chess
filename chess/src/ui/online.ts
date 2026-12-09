@@ -7,10 +7,13 @@ import type { Account } from '../net/account';
 import type { ConnectionState, OnlineClient } from '../net/client';
 import type { Clocks, GameResult, OfferKind, Players, RatingChange, TimeControl } from '../net/protocol';
 import { SPEEDS, SPEED_NAME, type Speed, speedOf } from '../net/speed';
+import { rankText } from '../net/ranks';
 import type { Color } from '../types';
 
 export interface OnlineSession {
   rated: boolean;
+  /** rated, but a computer player met a phone player: it won't count for ranks */
+  mixed: boolean;
   players: Players;
   ratingChange: RatingChange | null;
   client: OnlineClient;
@@ -90,10 +93,13 @@ export function readLobbyForm(): { tc: TimeControl; color: Color | 'random'; rat
   return { tc, color: c === 'w' || c === 'b' ? c : 'random', rated: ratedBox.checked && !ratedBox.disabled };
 }
 
-/** e.g. "812?" (the ? = provisional: not enough games yet to be sure). */
-export function ratingText(r: { r?: number; rating?: number; provisional?: boolean }): string {
-  return `${Math.round(r.r ?? r.rating ?? 0)}${r.provisional ? '?' : ''}`;
-}
+/** Phones and tablets play rated games in their own leagues (the same test the other games use). */
+export const MOBILE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/** 'blitz' on this device: 'blitz' or 'blitz-mobile'. */
+export const leagueOf = (speed: Speed) => (MOBILE ? `${speed}-mobile` : speed);
+
+/** A player's rank next to their name: "Wedge II", or "Unranked 2/5" during placements. */
+export const ratingText = rankText;
 
 /** The lobby's Rated switch and "Playing as …" line. */
 export function renderAccount(account: Account): void {
@@ -104,8 +110,8 @@ export function renderAccount(account: Account): void {
   accountEl.replaceChildren();
   if (account.kind === 'signed-in') {
     const speed: Speed = speedOf(TIME_CONTROLS[Number(tcSelect.value)] ?? TIME_CONTROLS[DEFAULT_TC]);
-    const rating = account.ratings[speed];
-    accountEl.textContent = `Playing as ${account.name} · ${SPEED_NAME[speed]} ${rating ? ratingText(rating) : '800?'}`;
+    const rating = account.ratings[leagueOf(speed)];
+    accountEl.textContent = `Playing as ${account.name} · ${SPEED_NAME[speed]}${MOBILE ? ' (phone league)' : ''}: ${ratingText(rating ?? {})}`;
   } else if (account.kind === 'signed-out') {
     const link = document.createElement('a');
     link.href = '#';

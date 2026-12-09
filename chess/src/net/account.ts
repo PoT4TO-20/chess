@@ -2,9 +2,12 @@
 // "chess ticket" that proves the signed-in account to the game server.
 // Run standalone (npm run dev) there's no website, so you're simply a guest.
 
-import type { Speed } from './speed';
+import type { Rank } from './protocol';
 
-export type AccountRatings = Partial<Record<Speed, { r: number; provisional: boolean } | null>>;
+/** Your rating and rank in each league ('blitz', 'blitz-mobile', …), from the website. */
+export type AccountRatings = Partial<
+  Record<string, { r: number; provisional: boolean; rank?: Rank | null; placed?: number } | null>
+>;
 
 export type Account =
   | { kind: 'signed-in'; ticket: string; name: string; ratings: AccountRatings }
