@@ -118,6 +118,11 @@ export const FORFEIT_MS = 30_000;
 /** Rooms with nobody connected are removed after this long without activity. */
 export const TETRIS_IDLE_MS = 30 * 60 * 1000;
 export const RACE_LINES = 40;
+/** Fair play: no one clears 40 lines faster than this (the world record is about 14 s), so an earlier claim is ignored. */
+export const MIN_RACE_MS = 12_000;
+/** Fair play: garbage a seat may send, per line it has cleared, plus a little slack (the board report can trail the attack). */
+export const ATTACK_PER_LINE = 10;
+export const ATTACK_SLACK = 12;
 export const MAX_ATTACK = 12;
 /** Board updates closer together than this are dropped (about 20 a second at most). */
 export const BOARD_MIN_GAP_MS = 45;
@@ -138,6 +143,10 @@ export class TetrisRoom {
   private played = false;
   private rematch: [boolean, boolean] = [false, false];
   private lastBoardAt: [number, number] = [0, 0];
+  /** fair play: when the round's play began, each seat's cleared lines (as reported) and garbage sent */
+  private playingAt = 0;
+  private linesSeen: [number, number] = [0, 0];
+  private attackSent: [number, number] = [0, 0];
   private startTimer: ReturnType<typeof setTimeout> | null = null;
   private forfeitTimers: [ReturnType<typeof setTimeout> | null, ReturnType<typeof setTimeout> | null] = [null, null];
 
@@ -255,6 +264,7 @@ export class TetrisRoom {
       }
     }
     this.lastBoardAt[seat] = now;
+    this.noteLines(seat, msg.lines);
     this.sendTo(otherSeat(seat), {
       type: 't-opp',
       b: msg.b,
@@ -271,16 +281,27 @@ export class TetrisRoom {
     if (this.phase !== 'playing') return null;
     const lines = int(n, 1, MAX_ATTACK);
     if (lines === null) return 'Bad attack';
+    // fair play: garbage has to come from cleared lines; more than that is dropped quietly
+    if (this.attackSent[seat] + lines > this.linesSeen[seat] * ATTACK_PER_LINE + ATTACK_SLACK) return null;
+    this.attackSent[seat] += lines;
     this.sendTo(otherSeat(seat), { type: 't-garbage', n: lines, hole: Math.floor(Math.random() * COLS) });
     return null;
   }
 
-  lines(seat: Seat, n: unknown): string | null {
+  lines(seat: Seat, n: unknown, now = Date.now()): string | null {
     if (this.phase !== 'playing') return null;
     const count = int(n, 0, 100_000);
     if (count === null) return 'Bad line count';
-    if (this.mode === 'race' && count >= RACE_LINES) this.finish(seat, 'race');
+    this.noteLines(seat, count);
+    // fair play: a finish faster than anyone can play is ignored
+    if (this.mode === 'race' && count >= RACE_LINES && now - this.playingAt >= MIN_RACE_MS) this.finish(seat, 'race');
     return null;
+  }
+
+  /** the most lines a seat has reported (boards and line counts) */
+  private noteLines(seat: Seat, n: unknown): void {
+    const count = int(n, 0, 100_000);
+    if (count !== null && count > this.linesSeen[seat]) this.linesSeen[seat] = count;
   }
 
   dead(seat: Seat): string | null {
@@ -317,6 +338,8 @@ export class TetrisRoom {
     this.winner = null;
     this.rematch = [false, false];
     this.lastBoardAt = [0, 0];
+    this.linesSeen = [0, 0];
+    this.attackSent = [0, 0];
     this.played = false;
     this.broadcast({ type: 't-start', seed: this.seed, countdownMs: COUNTDOWN_MS, round: this.round });
     if (this.startTimer) clearTimeout(this.startTimer);
@@ -324,6 +347,7 @@ export class TetrisRoom {
       this.startTimer = null;
       if (this.phase === 'countdown') {
         this.phase = 'playing';
+        this.playingAt = Date.now();
         this.played = true;
       }
     }, COUNTDOWN_MS);

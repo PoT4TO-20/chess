@@ -117,6 +117,8 @@ interface SeatInfo {
 
 /** Rated matches are always played on this level, so everyone shares one rating. */
 export const RATED_LEVEL: SweepLevel = 'intermediate';
+/** Fair play: the fastest clear accepted per level (the same floors as the leaderboards, demo-site src/leaderboards.js). */
+export const MIN_CLEAR_MS: Record<SweepLevel, number> = { beginner: 500, intermediate: 5_000, expert: 15_000 };
 
 const newId = (bytes: number) => randomBytes(bytes).toString('base64url');
 const otherSeat = (s: Seat): Seat => (s === 0 ? 1 : 0);
@@ -312,8 +314,9 @@ export class SweepRoom {
     return null;
   }
 
-  cleared(seat: Seat): string | null {
-    if (this.phase === 'playing') this.endRound(seat, 'clear');
+  cleared(seat: Seat, now = Date.now()): string | null {
+    // fair play: a clear faster than anyone can play the level is ignored
+    if (this.phase === 'playing' && now - this.playingAt >= MIN_CLEAR_MS[this.level]) this.endRound(seat, 'clear');
     return null;
   }
 

@@ -9,6 +9,7 @@ import {
   SweepLobby,
   type SweepLevel,
   type SweepServerMessage,
+  MIN_CLEAR_MS,
   SWEEP_COUNTDOWN_MS,
   SWEEP_FORFEIT_MS,
   SWEEP_IDLE_MS,
@@ -51,7 +52,7 @@ function setup(level: SweepLevel = 'beginner', lobby = new SweepLobby()) {
   const play = () => {
     const round = a.last('m-need-board').round;
     send(a, { type: 'm-board', round, ...makeBoard(level) });
-    vi.advanceTimersByTime(SWEEP_COUNTDOWN_MS);
+    vi.advanceTimersByTime(SWEEP_COUNTDOWN_MS + MIN_CLEAR_MS[level]); // past the fastest clear allowed
   };
   return { lobby, a, b, id, token, send, play };
 }
@@ -202,5 +203,19 @@ describe('Minesweeper 1v1 races', () => {
     expect(third.last('m-error')).toMatchObject({ fatal: true });
     full.sweep(Date.now() + SWEEP_IDLE_MS + 1);
     expect(full.rooms.size).toBe(1); // players still connected
+  });
+});
+
+describe('Minesweeper 1v1 fair play', () => {
+  it('ignores a clear faster than anyone can play the level', () => {
+    const { a, b, send } = setup('expert');
+    const round = a.last('m-need-board').round;
+    send(a, { type: 'm-board', round, ...makeBoard('expert') });
+    vi.advanceTimersByTime(SWEEP_COUNTDOWN_MS + 1000);
+    send(b, { type: 'm-cleared' }); // 1 s into Expert: a cheat
+    expect(a.has('m-round')).toBe(false);
+    vi.advanceTimersByTime(MIN_CLEAR_MS.expert);
+    send(a, { type: 'm-cleared' });
+    expect(a.last('m-round')).toMatchObject({ winner: 0 });
   });
 });

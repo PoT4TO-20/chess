@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ATTACK_SLACK,
   BOARD_MIN_GAP_MS,
+  MIN_RACE_MS,
   COUNTDOWN_MS,
   FORFEIT_MS,
   TETRIS_IDLE_MS,
@@ -131,10 +133,33 @@ describe('Tetris 1v1 rooms', () => {
     play();
     send(b, { type: 't-lines', n: 39 });
     expect(a.has('t-over')).toBe(false);
+    vi.advanceTimersByTime(MIN_RACE_MS);
     send(b, { type: 't-lines', n: 40 });
     expect(a.last('t-over')).toMatchObject({ winner: 1, reason: 'race' });
     send(a, { type: 't-attack', n: 2 });
     expect(a.last('t-error').message).toBe('No attacks in a race');
+  });
+
+  it('ignores a race finish faster than anyone can play', () => {
+    const { a, b, send, play } = setup('race');
+    play();
+    send(b, { type: 't-lines', n: 40 }); // straight away: a cheat
+    expect(a.has('t-over')).toBe(false);
+    vi.advanceTimersByTime(MIN_RACE_MS);
+    send(a, { type: 't-lines', n: 40 });
+    expect(a.last('t-over')).toMatchObject({ winner: 0, reason: 'race' });
+  });
+
+  it('drops garbage that no cleared lines pay for', () => {
+    const { a, b, send, play } = setup();
+    play();
+    for (let i = 0; i < 10; i++) send(a, { type: 't-attack', n: 4 });
+    const sent = () => b.all('t-garbage').reduce((t, g) => t + g.n, 0);
+    expect(sent()).toBe(ATTACK_SLACK); // three attacks of 4, then nothing
+    vi.advanceTimersByTime(BOARD_MIN_GAP_MS);
+    send(a, { type: 't-board', b: EMPTY, lines: 4 }); // cleared 4 lines: more garbage allowed
+    send(a, { type: 't-attack', n: 4 });
+    expect(sent()).toBe(ATTACK_SLACK + 4);
   });
 
   it('lets a player reconnect with their token', () => {
