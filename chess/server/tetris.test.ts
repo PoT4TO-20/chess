@@ -58,6 +58,17 @@ describe('Tetris 1v1 rooms', () => {
     expect(a.last('t-presence').names).toEqual(['Guest', 'Guest']);
   });
 
+  it("shows each player the other's skin (an unsafe name is dropped)", () => {
+    const lobby = new TetrisLobby();
+    const a = new FakeConn();
+    const b = new FakeConn();
+    lobby.handle(a, { type: 't-create', mode: 'battle', skin: 'neon' });
+    const { id } = a.last('t-room');
+    lobby.handle(b, { type: 't-join', id, skin: '<b>bad</b>' });
+    expect(b.last('t-room').skins).toEqual(['neon', null]);
+    expect(a.last('t-presence').skins).toEqual(['neon', null]);
+  });
+
   it('uses the signed-in names from tickets', () => {
     const lobby = new TetrisLobby('secret');
     const ticket = signTicket('secret', { uid: 'u1', name: 'Potato' }, Date.now() / 1000 + 60);
