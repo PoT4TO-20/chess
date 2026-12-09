@@ -32,18 +32,31 @@ export type Clocks = Record<Color, number>;
 
 export type OfferKind = 'draw' | 'rematch';
 
+/** A rank: tier index (Peel … Legendary Spud, see server/leagues.ts) and division 1–3 (0 at the top). */
+export interface Rank {
+  tier: number;
+  division: number;
+}
+
 /** Who sits in a seat. Name and rating are only known for signed-in players. */
 export interface PlayerInfo {
   name: string;
-  /** Rating in this game's speed (rated games only). */
+  /** Rating (MMR) in this game's league (rated games only). */
   rating?: number;
+  /** still in placement matches */
   provisional?: boolean;
+  rank?: Rank | null;
+  /** placement matches played so far */
+  placed?: number;
 }
 
 export type Players = Record<Color, PlayerInfo | null>;
 
 /** How a rated game changed both players' ratings. */
-export type RatingChange = Record<Color, { before: number; after: number; provisional: boolean }>;
+export type RatingChange = Record<
+  Color,
+  { before: number; after: number; provisional: boolean; placement?: number | null; rankBefore?: Rank | null; rankAfter?: Rank | null }
+>;
 
 // ── Browser → server ────────────────────────────────────────────────────────
 
@@ -52,8 +65,8 @@ export type ClientMessage =
    * `rated` games need a `ticket` (from the website's /api/auth/chess-ticket),
    * which proves who you are. Casual games may send one too, to show your name.
    */
-  | { type: 'create'; tc: TimeControl; color: Color | 'random'; rated?: boolean; ticket?: string }
-  | { type: 'join'; gameId: string; token?: string; ticket?: string }
+  | { type: 'create'; tc: TimeControl; color: Color | 'random'; rated?: boolean; ticket?: string; mobile?: boolean }
+  | { type: 'join'; gameId: string; token?: string; ticket?: string; mobile?: boolean }
   | { type: 'move'; uci: string; ply: number }
   | { type: 'resign' }
   | { type: 'draw-offer' }
@@ -84,6 +97,8 @@ export interface GameState {
   /** Is that player connected right now? */
   connected: Record<Color, boolean>;
   rated: boolean;
+  /** a rated game between a computer and a phone player: played, but not ranked */
+  mixed?: boolean;
   players: Players;
   /** Set once a rated game has been rated. */
   ratingChange: RatingChange | null;
@@ -99,4 +114,6 @@ export type ServerMessage =
   | { type: 'rematch'; gameId: string; token: string }
   | { type: 'players'; players: Players }
   | { type: 'ratings'; change: RatingChange }
+  /** the other player is on the other kind of device: this rated game won't count */
+  | { type: 'mixed' }
   | { type: 'error'; message: string; fatal?: boolean };

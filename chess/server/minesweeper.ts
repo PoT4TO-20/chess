@@ -22,6 +22,7 @@ import { randomBytes } from 'node:crypto';
 import {
   type ArcadeStore,
   type RatingChangeShown,
+  leagueId,
   type ShownRating,
   memoryArcadeStore,
   rateMatch,
@@ -47,7 +48,7 @@ export type SweepClientMessage =
   | { type: 'm-create'; level: SweepLevel; ticket?: string }
   | { type: 'm-join'; id: string; token?: string; ticket?: string }
   /** look for a rated opponent (signed-in players only; always Intermediate) */
-  | { type: 'm-queue'; ticket?: string }
+  | { type: 'm-queue'; ticket?: string; mobile?: boolean }
   | { type: 'm-unqueue' }
   /** mines: rows×cols "0"/"1" characters, row by row; start: the cell both players start from */
   | { type: 'm-board'; round: number; mines: string; start: [number, number] }
@@ -174,6 +175,8 @@ export class SweepRoom {
     readonly level: SweepLevel,
     readonly rated = false,
     private store: ArcadeStore | null = null,
+    /** rated matches: phones' league */
+    readonly mobile = false,
   ) {}
 
   /** Take a free seat; returns its token, or null if the room is full. */
@@ -392,7 +395,7 @@ export class SweepRoom {
     const b = this.seats[1]?.who;
     if (!this.store || !a || !b || a.uid === b.uid) return;
     try {
-      const { change, after } = await rateMatch(this.store, 'minesweeper', this.id, [a, b], winner, reason);
+      const { change, after } = await rateMatch(this.store, leagueId('minesweeper', this.mobile), this.id, [a, b], winner, reason);
       this.seats[0]!.rating = shown(after[0]);
       this.seats[1]!.rating = shown(after[1]);
       this.broadcast({ type: 'm-ratings', change });
@@ -442,7 +445,9 @@ export class SweepRoom {
 export class SweepLobby {
   readonly rooms = new Map<string, SweepRoom>();
   private where = new Map<SweepConn, SweepRoom>();
+  /** rated matches are played in leagues: phone players only meet phone players */
   readonly queue: MatchQueue<SweepConn>;
+  readonly mobileQueue: MatchQueue<SweepConn>;
   /** searching players → their rating as shown in the match (null while it loads) */
   private searching = new Map<SweepConn, ShownRating | null>();
 
@@ -450,23 +455,26 @@ export class SweepLobby {
     private ticketSecret?: string,
     readonly store: ArcadeStore = memoryArcadeStore(),
   ) {
-    this.queue = new MatchQueue<SweepConn>(
-      (a, b) => this.startRated(a, b),
-      (entries) => {
-        for (const e of entries) e.conn.send({ type: 'm-queued', searching: entries.length });
-      },
-    );
+    const queue = (mobile: boolean) =>
+      new MatchQueue<SweepConn>(
+        (a, b) => this.startRated(mobile, a, b),
+        (entries) => {
+          for (const e of entries) e.conn.send({ type: 'm-queued', searching: entries.length });
+        },
+      );
+    this.queue = queue(false);
+    this.mobileQueue = queue(true);
   }
 
   /** Look for a rated opponent. */
-  private async enqueue(conn: SweepConn, ticket: unknown): Promise<void> {
+  private async enqueue(conn: SweepConn, ticket: unknown, mobile: boolean): Promise<void> {
     const who = verifyTicket(ticket, this.ticketSecret);
     if (!who) return conn.send({ type: 'm-error', message: 'Sign in on the site to play rated games.', fatal: true });
     this.disconnect(conn); // out of any room or earlier search
     this.searching.set(conn, null);
     let rating = 800;
     try {
-      const rec = await ratingOf(this.store, who.uid, 'minesweeper');
+      const rec = await ratingOf(this.store, who.uid, leagueId('minesweeper', mobile));
       rating = rec.r;
       if (!this.searching.has(conn)) return; // cancelled meanwhile
       this.searching.set(conn, shown(rec));
@@ -474,13 +482,13 @@ export class SweepLobby {
       console.error('Loading a rating failed', err);
       if (!this.searching.has(conn)) return;
     }
-    this.queue.add({ conn, who, rating, since: Date.now() });
+    (mobile ? this.mobileQueue : this.queue).add({ conn, who, rating, since: Date.now() });
   }
 
-  private startRated(a: QueueEntry<SweepConn>, b: QueueEntry<SweepConn>): void {
+  private startRated(mobile: boolean, a: QueueEntry<SweepConn>, b: QueueEntry<SweepConn>): void {
     let id = newId(6);
     while (this.rooms.has(id)) id = newId(6);
-    const room = new SweepRoom(id, RATED_LEVEL, true, this.store);
+    const room = new SweepRoom(id, RATED_LEVEL, true, this.store, mobile);
     this.rooms.set(id, room);
     room.addSeat(a.who.name, a.who, this.searching.get(a.conn) ?? null);
     room.addSeat(b.who.name, b.who, this.searching.get(b.conn) ?? null);
@@ -498,7 +506,7 @@ export class SweepLobby {
   handle(conn: SweepConn, msg: SweepClientMessage): void {
     switch (msg.type) {
       case 'm-queue':
-        void this.enqueue(conn, msg.ticket);
+        void this.enqueue(conn, msg.ticket, msg.mobile === true);
         return;
       case 'm-unqueue':
         this.stopSearching(conn);
@@ -569,10 +577,12 @@ export class SweepLobby {
   private stopSearching(conn: SweepConn): void {
     this.searching.delete(conn);
     this.queue.remove(conn);
+    this.mobileQueue.remove(conn);
   }
 
   dispose(): void {
     this.queue.dispose();
+    this.mobileQueue.dispose();
     for (const room of this.rooms.values()) room.dispose();
   }
 

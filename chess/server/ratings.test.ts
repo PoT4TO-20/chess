@@ -54,7 +54,9 @@ describe('ratings', () => {
     let me = { ...freshRecord(), r: RATING_FLOOR + 5 };
     let pro = { ...freshRecord(), r: 2000, rd: 50 };
     for (let i = 0; i < 300; i++) ({ white: me, black: pro } = rateGame(me, pro, 0, Date.now()));
-    expect(me.r).toBe(RATING_FLOOR);
+    expect(me.r).toBeGreaterThanOrEqual(RATING_FLOOR);
+    const low = { ...freshRecord(), r: RATING_FLOOR + 3, rd: 60, games: 20 };
+    expect(rateGame(low, low, 0, Date.now()).white.r).toBe(RATING_FLOOR);
     expect(pro.rd).toBeGreaterThanOrEqual(MIN_RD);
   });
 
@@ -67,7 +69,7 @@ describe('ratings', () => {
 
   it('memory store: leaderboard only lists established players', async () => {
     const store = memoryStore();
-    const entry = { at: 0, speed: 'blitz' as const, gameId: 'g', color: 'w' as const, oppUid: 'x', oppName: 'X', result: 'win' as const, reason: 'resign', before: 800, after: 900, tc: { initialMs: 180_000, incrementMs: 0 } };
+    const entry = { at: 0, speed: 'blitz' as const, league: 'blitz', gameId: 'g', color: 'w' as const, oppUid: 'x', oppName: 'X', result: 'win' as const, reason: 'resign', before: 800, after: 900, tc: { initialMs: 180_000, incrementMs: 0 } };
     await store.save('a', 'blitz', { ...freshRecord(), r: 900 }, entry);
     expect(store.boards.get('blitz')?.has('a')).toBe(false);
     await store.save('a', 'blitz', { ...freshRecord(), r: 950, rd: 80, games: 12 }, entry);

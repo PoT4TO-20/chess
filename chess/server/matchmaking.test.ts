@@ -102,7 +102,10 @@ describe('rated Tetris', () => {
     await settle();
     const room = a.last('t-room');
     expect(room).toMatchObject({ rated: true, mode: 'battle', names: ['Ann', 'Bob'] });
-    expect(room.ratings).toEqual([{ r: 800, provisional: true }, { r: 800, provisional: true }]);
+    expect(room.ratings).toEqual([
+      { r: 800, provisional: true, rank: null, placed: 0 },
+      { r: 800, provisional: true, rank: null, placed: 0 },
+    ]);
     expect(lobby.queues.battle.size).toBe(0);
 
     vi.advanceTimersByTime(COUNTDOWN_MS);
@@ -154,6 +157,37 @@ describe('rated Tetris', () => {
   });
 });
 
+describe('leagues', () => {
+  it('computer and phone players are never paired', async () => {
+    const lobby = new TetrisLobby(SECRET);
+    const a = new Conn<TetrisServerMessage>();
+    const b = new Conn<TetrisServerMessage>();
+    const c = new Conn<TetrisServerMessage>();
+    lobby.handle(a, { type: 't-queue', mode: 'battle', ticket: ticket('ua') });
+    lobby.handle(b, { type: 't-queue', mode: 'battle', ticket: ticket('ub'), mobile: true });
+    await settle();
+    vi.advanceTimersByTime(ANYONE_AFTER_MS * 2);
+    expect(a.has('t-room') || b.has('t-room')).toBe(false);
+    lobby.handle(c, { type: 't-queue', mode: 'battle', ticket: ticket('uc'), mobile: true });
+    await settle();
+    expect(c.last('t-room').names).toEqual(['ub', 'uc']);
+    expect(a.has('t-room')).toBe(false);
+    lobby.dispose();
+  });
+
+  it('Minesweeper too', async () => {
+    const lobby = new SweepLobby(SECRET);
+    const a = new Conn<SweepServerMessage>();
+    const b = new Conn<SweepServerMessage>();
+    lobby.handle(a, { type: 'm-queue', ticket: ticket('ua'), mobile: true });
+    lobby.handle(b, { type: 'm-queue', ticket: ticket('ub') });
+    await settle();
+    vi.advanceTimersByTime(ANYONE_AFTER_MS * 2);
+    expect(a.has('m-room') || b.has('m-room')).toBe(false);
+    lobby.dispose();
+  });
+});
+
 describe('rated win streaks', () => {
   it('count rated wins in a row per pool, and a loss starts over', async () => {
     const { rateMatch } = await import('./arcade-ratings');
@@ -162,13 +196,13 @@ describe('rated win streaks', () => {
     const bob = { uid: 'ub', name: 'Bob' };
     await rateMatch(store, 'tetris-battle', 'm1', [ann, bob], 0, 'topout');
     await rateMatch(store, 'tetris-battle', 'm2', [bob, ann], 1, 'topout');
-    let rec = store.records.get('rating:tetris-battle:player:ua');
+    let rec = store.records.get('rank:s1:tetris-battle:player:ua');
     expect([rec?.streak, rec?.bestStreak]).toEqual([2, 2]);
-    expect(store.records.get('rating:tetris-battle:player:ub')?.streak).toBe(0);
+    expect(store.records.get('rank:s1:tetris-battle:player:ub')?.streak).toBe(0);
     await rateMatch(store, 'tetris-battle', 'm3', [ann, bob], 1, 'topout');
-    rec = store.records.get('rating:tetris-battle:player:ua');
+    rec = store.records.get('rank:s1:tetris-battle:player:ua');
     expect([rec?.streak, rec?.bestStreak]).toEqual([0, 2]);
-    expect(store.records.get('rating:tetris-race:player:ua')).toBeUndefined(); // Race is separate
+    expect(store.records.get('rank:s1:tetris-race:player:ua')).toBeUndefined(); // Race is separate
   });
 });
 
@@ -177,7 +211,7 @@ describe('rated Minesweeper', () => {
 
   it('rates the match (not each round) on Intermediate', async () => {
     const store = memoryArcadeStore();
-    store.records.set('rating:minesweeper:player:ua', { ...freshRecord(), r: 1000 });
+    store.records.set('rank:s1:minesweeper:player:ua', { ...freshRecord(), r: 1000 });
     const lobby = new SweepLobby(SECRET, store);
     const a = new Conn<M>();
     const b = new Conn<M>();

@@ -22,6 +22,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   type ArcadeStore,
+  leagueId,
   type Pool,
   type RatingChangeShown,
   type ShownRating,
@@ -42,7 +43,7 @@ export type TetrisClientMessage =
   | { type: 't-create'; mode: TetrisMode; ticket?: string }
   | { type: 't-join'; id: string; token?: string; ticket?: string }
   /** look for a rated opponent (signed-in players only) */
-  | { type: 't-queue'; mode: TetrisMode; ticket?: string }
+  | { type: 't-queue'; mode: TetrisMode; ticket?: string; mobile?: boolean }
   | { type: 't-unqueue' }
   /** b: the board, 200 digits (row by row, 0 = empty); p: the falling piece's [row, col] cells */
   | { type: 't-board'; b: string; p?: [number, number][]; lines?: number; score?: number; pending?: number }
@@ -96,6 +97,9 @@ interface SeatInfo {
 }
 
 export const poolOf = (mode: TetrisMode): Pool => (mode === 'battle' ? 'tetris-battle' : 'tetris-race');
+/** Rated matches are played in leagues: phone players only meet phone players. */
+type QueueKey = TetrisMode | `${TetrisMode}-mobile`;
+const QUEUE_KEYS: QueueKey[] = ['battle', 'race', 'battle-mobile', 'race-mobile'];
 
 const newId = (bytes: number) => randomBytes(bytes).toString('base64url');
 const otherSeat = (s: Seat): Seat => (s === 0 ? 1 : 0);
@@ -136,6 +140,8 @@ export class TetrisRoom {
     readonly mode: TetrisMode,
     readonly rated = false,
     private store: ArcadeStore | null = null,
+    /** rated matches: phones' league */
+    readonly mobile = false,
   ) {}
 
   /** Take a free seat; returns its token, or null if the room is full. */
@@ -333,7 +339,7 @@ export class TetrisRoom {
     const b = this.seats[1]?.who;
     if (!this.store || !a || !b || a.uid === b.uid) return;
     try {
-      const { change, after } = await rateMatch(this.store, poolOf(this.mode), this.id, [a, b], winner, reason);
+      const { change, after } = await rateMatch(this.store, leagueId(poolOf(this.mode), this.mobile), this.id, [a, b], winner, reason);
       this.seats[0]!.rating = shown(after[0]);
       this.seats[1]!.rating = shown(after[1]);
       this.broadcast({ type: 't-ratings', change });
@@ -362,22 +368,27 @@ export class TetrisRoom {
 export class TetrisLobby {
   readonly rooms = new Map<string, TetrisRoom>();
   private where = new Map<TetrisConn, TetrisRoom>();
-  readonly queues: Record<TetrisMode, MatchQueue<TetrisConn>>;
+  readonly queues: Record<QueueKey, MatchQueue<TetrisConn>>;
   /** what each searching player's rating looks like (shown in the match) */
-  private searching = new Map<TetrisConn, { mode: TetrisMode; rating: ShownRating | null }>();
+  private searching = new Map<TetrisConn, { key: QueueKey; rating: ShownRating | null }>();
 
   constructor(
     private ticketSecret?: string,
     readonly store: ArcadeStore = memoryArcadeStore(),
   ) {
-    const queue = (mode: TetrisMode) =>
+    const queue = (mode: TetrisMode, mobile: boolean) =>
       new MatchQueue<TetrisConn>(
-        (a, b) => this.startRated(mode, a, b),
+        (a, b) => this.startRated(mode, mobile, a, b),
         (entries) => {
           for (const e of entries) e.conn.send({ type: 't-queued', mode, searching: entries.length });
         },
       );
-    this.queues = { battle: queue('battle'), race: queue('race') };
+    this.queues = {
+      battle: queue('battle', false),
+      race: queue('race', false),
+      'battle-mobile': queue('battle', true),
+      'race-mobile': queue('race', true),
+    };
   }
 
   private who(ticket: unknown): Identity | null {
@@ -385,30 +396,31 @@ export class TetrisLobby {
   }
 
   /** Look for a rated opponent. */
-  private async enqueue(conn: TetrisConn, mode: TetrisMode, ticket: unknown): Promise<void> {
+  private async enqueue(conn: TetrisConn, mode: TetrisMode, ticket: unknown, mobile: boolean): Promise<void> {
     if (mode !== 'battle' && mode !== 'race') return conn.send({ type: 't-error', message: 'Unknown mode' });
     const who = this.who(ticket);
     if (!who) return conn.send({ type: 't-error', message: 'Sign in on the site to play rated games.', fatal: true });
     this.disconnect(conn); // out of any room or other search
-    this.searching.set(conn, { mode, rating: null });
+    const key: QueueKey = mobile ? `${mode}-mobile` : mode;
+    this.searching.set(conn, { key, rating: null });
     let rating = 800;
     try {
-      const rec = await ratingOf(this.store, who.uid, poolOf(mode));
+      const rec = await ratingOf(this.store, who.uid, leagueId(poolOf(mode), mobile));
       rating = rec.r;
       const wanted = this.searching.get(conn);
-      if (wanted?.mode !== mode) return; // cancelled meanwhile
+      if (wanted?.key !== key) return; // cancelled meanwhile
       wanted.rating = shown(rec);
     } catch (err) {
       console.error('Loading a rating failed', err);
-      if (this.searching.get(conn)?.mode !== mode) return;
+      if (this.searching.get(conn)?.key !== key) return;
     }
-    this.queues[mode].add({ conn, who, rating, since: Date.now() });
+    this.queues[key].add({ conn, who, rating, since: Date.now() });
   }
 
-  private startRated(mode: TetrisMode, a: QueueEntry<TetrisConn>, b: QueueEntry<TetrisConn>): void {
+  private startRated(mode: TetrisMode, mobile: boolean, a: QueueEntry<TetrisConn>, b: QueueEntry<TetrisConn>): void {
     let id = newId(6);
     while (this.rooms.has(id)) id = newId(6);
-    const room = new TetrisRoom(id, mode, true, this.store);
+    const room = new TetrisRoom(id, mode, true, this.store, mobile);
     this.rooms.set(id, room);
     room.addSeat(a.who.name, a.who, this.searching.get(a.conn)?.rating ?? null);
     room.addSeat(b.who.name, b.who, this.searching.get(b.conn)?.rating ?? null);
@@ -426,7 +438,7 @@ export class TetrisLobby {
   handle(conn: TetrisConn, msg: TetrisClientMessage): void {
     switch (msg.type) {
       case 't-queue':
-        void this.enqueue(conn, msg.mode, msg.ticket);
+        void this.enqueue(conn, msg.mode, msg.ticket, msg.mobile === true);
         return;
       case 't-unqueue':
         this.stopSearching(conn);
@@ -496,13 +508,11 @@ export class TetrisLobby {
 
   private stopSearching(conn: TetrisConn): void {
     this.searching.delete(conn);
-    this.queues.battle.remove(conn);
-    this.queues.race.remove(conn);
+    for (const key of QUEUE_KEYS) this.queues[key].remove(conn);
   }
 
   dispose(): void {
-    this.queues.battle.dispose();
-    this.queues.race.dispose();
+    for (const key of QUEUE_KEYS) this.queues[key].dispose();
     for (const room of this.rooms.values()) room.dispose();
   }
 
