@@ -29,7 +29,7 @@ import {
   ratingOf,
   shown,
 } from './arcade-ratings';
-import { MatchQueue, type QueueEntry } from './matchmaking';
+import { MatchQueue, type QueueEntry, cleanSkin } from './matchmaking';
 import { type Identity, verifyTicket } from './tickets';
 
 export type SweepLevel = 'beginner' | 'intermediate' | 'expert';
@@ -45,10 +45,10 @@ export const LEVELS: Record<SweepLevel, { rows: number; cols: number; mines: num
 };
 
 export type SweepClientMessage =
-  | { type: 'm-create'; level: SweepLevel; ticket?: string }
-  | { type: 'm-join'; id: string; token?: string; ticket?: string }
+  | { type: 'm-create'; level: SweepLevel; ticket?: string; skin?: string }
+  | { type: 'm-join'; id: string; token?: string; ticket?: string; skin?: string }
   /** look for a rated opponent (signed-in players only; always Intermediate) */
-  | { type: 'm-queue'; ticket?: string; mobile?: boolean }
+  | { type: 'm-queue'; ticket?: string; mobile?: boolean; skin?: string }
   | { type: 'm-unqueue' }
   /** mines: rows×cols "0"/"1" characters, row by row; start: the cell both players start from */
   | { type: 'm-board'; round: number; mines: string; start: [number, number] }
@@ -74,8 +74,10 @@ export type SweepServerMessage =
       names: Pair<string | null>;
       connected: Pair<boolean>;
       ratings: Pair<ShownRating | null>;
+      /** each seat's skin (null: classic) */
+      skins: Pair<string | null>;
     }
-  | { type: 'm-presence'; names: Pair<string | null>; connected: Pair<boolean>; ratings: Pair<ShownRating | null> }
+  | { type: 'm-presence'; names: Pair<string | null>; connected: Pair<boolean>; ratings: Pair<ShownRating | null>; skins: Pair<string | null> }
   /** still looking for a rated opponent; searching = players looking */
   | { type: 'm-queued'; searching: number }
   /** a rated match was scored: each seat's change */
@@ -109,6 +111,8 @@ interface SeatInfo {
   /** rated matches: the signed-in player and their rating */
   who: Identity | null;
   rating: ShownRating | null;
+  /** the skin they play in, shown to the other player */
+  skin: string | null;
 }
 
 /** Rated matches are always played on this level, so everyone shares one rating. */
@@ -184,7 +188,7 @@ export class SweepRoom {
     const seat: Seat | null = !this.seats[0] ? 0 : !this.seats[1] ? 1 : null;
     if (seat === null) return null;
     const token = newId(12);
-    this.seats[seat] = { token, name, conns: new Set(), who, rating };
+    this.seats[seat] = { token, name, conns: new Set(), who, rating, skin: null };
     return { seat, token };
   }
 
@@ -226,6 +230,7 @@ export class SweepRoom {
       names: this.names(),
       connected: this.connected(),
       ratings: this.ratings(),
+      skins: this.skins(),
     });
     if (wasAway) this.broadcastPresence();
     // both seats taken for the first time: start the first round
@@ -261,6 +266,16 @@ export class SweepRoom {
 
   connected(): Pair<boolean> {
     return [Boolean(this.seats[0]?.conns.size), Boolean(this.seats[1]?.conns.size)];
+  }
+
+  skins(): Pair<string | null> {
+    return [this.seats[0]?.skin ?? null, this.seats[1]?.skin ?? null];
+  }
+
+  /** the skin a seat's player uses (from their latest connection) */
+  setSkin(seat: Seat, skin: string | null): void {
+    const info = this.seats[seat];
+    if (info && skin) info.skin = skin;
   }
 
   ratings(): Pair<ShownRating | null> {
@@ -436,7 +451,7 @@ export class SweepRoom {
   }
 
   private broadcastPresence(): void {
-    this.broadcast({ type: 'm-presence', names: this.names(), connected: this.connected(), ratings: this.ratings() });
+    this.broadcast({ type: 'm-presence', names: this.names(), connected: this.connected(), ratings: this.ratings(), skins: this.skins() });
   }
 }
 
@@ -445,6 +460,8 @@ export class SweepRoom {
 export class SweepLobby {
   readonly rooms = new Map<string, SweepRoom>();
   private where = new Map<SweepConn, SweepRoom>();
+  /** the skin each connection reported (create / join / queue): the other player sees it */
+  private skinOf = new WeakMap<SweepConn, string>();
   /** rated matches are played in leagues: phone players only meet phone players */
   readonly queue: MatchQueue<SweepConn>;
   readonly mobileQueue: MatchQueue<SweepConn>;
@@ -504,6 +521,10 @@ export class SweepLobby {
   }
 
   handle(conn: SweepConn, msg: SweepClientMessage): void {
+    if ('skin' in msg) {
+      const skin = cleanSkin(msg.skin);
+      if (skin) this.skinOf.set(conn, skin);
+    }
     switch (msg.type) {
       case 'm-queue':
         void this.enqueue(conn, msg.ticket, msg.mobile === true);
@@ -603,6 +624,7 @@ export class SweepLobby {
     this.where.get(conn)?.detach(conn); // leave any previous room
     this.where.delete(conn);
     this.where.set(conn, room);
+    room.setSkin(seat, this.skinOf.get(conn) ?? null);
     room.attach(conn, seat);
   }
 }

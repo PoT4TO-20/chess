@@ -103,3 +103,7 @@ export class MatchQueue<C> {
     }
   }
 }
+
+/** A game skin's name as a client reports it (the games know the real list; an unknown one shows as classic). */
+export const cleanSkin = (skin: unknown): string | null =>
+  typeof skin === 'string' && /^[a-z0-9-]{1,20}$/.test(skin) ? skin : null;

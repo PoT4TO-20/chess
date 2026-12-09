@@ -31,7 +31,7 @@ import {
   ratingOf,
   shown,
 } from './arcade-ratings';
-import { MatchQueue, type QueueEntry } from './matchmaking';
+import { MatchQueue, type QueueEntry, cleanSkin } from './matchmaking';
 import { type Identity, verifyTicket } from './tickets';
 
 export type TetrisMode = 'battle' | 'race';
@@ -40,10 +40,10 @@ export type Seat = 0 | 1;
 export type OverReason = 'topout' | 'race' | 'left';
 
 export type TetrisClientMessage =
-  | { type: 't-create'; mode: TetrisMode; ticket?: string }
-  | { type: 't-join'; id: string; token?: string; ticket?: string }
+  | { type: 't-create'; mode: TetrisMode; ticket?: string; skin?: string }
+  | { type: 't-join'; id: string; token?: string; ticket?: string; skin?: string }
   /** look for a rated opponent (signed-in players only) */
-  | { type: 't-queue'; mode: TetrisMode; ticket?: string; mobile?: boolean }
+  | { type: 't-queue'; mode: TetrisMode; ticket?: string; mobile?: boolean; skin?: string }
   | { type: 't-unqueue' }
   /** b: the board, 200 digits (row by row, 0 = empty); p: the falling piece's [row, col] cells */
   | { type: 't-board'; b: string; p?: [number, number][]; lines?: number; score?: number; pending?: number }
@@ -65,12 +65,16 @@ export type TetrisServerMessage =
       names: [string | null, string | null];
       connected: [boolean, boolean];
       ratings: [ShownRating | null, ShownRating | null];
+      /** each seat's skin (null: classic) */
+      skins: [string | null, string | null];
     }
   | {
       type: 't-presence';
       names: [string | null, string | null];
       connected: [boolean, boolean];
       ratings: [ShownRating | null, ShownRating | null];
+      /** each seat's skin (null: classic) */
+      skins: [string | null, string | null];
     }
   /** still looking for a rated opponent; searching = players looking in this mode */
   | { type: 't-queued'; mode: TetrisMode; searching: number }
@@ -94,6 +98,8 @@ interface SeatInfo {
   /** rated matches: the signed-in player and their rating in this mode */
   who: Identity | null;
   rating: ShownRating | null;
+  /** the skin they play in, shown to the other player */
+  skin: string | null;
 }
 
 export const poolOf = (mode: TetrisMode): Pool => (mode === 'battle' ? 'tetris-battle' : 'tetris-race');
@@ -149,7 +155,7 @@ export class TetrisRoom {
     const seat: Seat | null = !this.seats[0] ? 0 : !this.seats[1] ? 1 : null;
     if (seat === null) return null;
     const token = newId(12);
-    this.seats[seat] = { token, name, conns: new Set(), who, rating };
+    this.seats[seat] = { token, name, conns: new Set(), who, rating, skin: null };
     return { seat, token };
   }
 
@@ -185,6 +191,7 @@ export class TetrisRoom {
       names: this.names(),
       connected: this.connected(),
       ratings: this.ratings(),
+      skins: this.skins(),
     });
     if (wasAway) this.broadcastPresence();
     // both seats taken for the first time: start the first round
@@ -217,6 +224,16 @@ export class TetrisRoom {
 
   connected(): [boolean, boolean] {
     return [Boolean(this.seats[0]?.conns.size), Boolean(this.seats[1]?.conns.size)];
+  }
+
+  skins(): [string | null, string | null] {
+    return [this.seats[0]?.skin ?? null, this.seats[1]?.skin ?? null];
+  }
+
+  /** the skin a seat's player uses (from their latest connection) */
+  setSkin(seat: Seat, skin: string | null): void {
+    const info = this.seats[seat];
+    if (info && skin) info.skin = skin;
   }
 
   ratings(): [ShownRating | null, ShownRating | null] {
@@ -359,7 +376,7 @@ export class TetrisRoom {
   }
 
   private broadcastPresence(): void {
-    this.broadcast({ type: 't-presence', names: this.names(), connected: this.connected(), ratings: this.ratings() });
+    this.broadcast({ type: 't-presence', names: this.names(), connected: this.connected(), ratings: this.ratings(), skins: this.skins() });
   }
 }
 
@@ -368,6 +385,8 @@ export class TetrisRoom {
 export class TetrisLobby {
   readonly rooms = new Map<string, TetrisRoom>();
   private where = new Map<TetrisConn, TetrisRoom>();
+  /** the skin each connection reported (create / join / queue): the other player sees it */
+  private skinOf = new WeakMap<TetrisConn, string>();
   readonly queues: Record<QueueKey, MatchQueue<TetrisConn>>;
   /** what each searching player's rating looks like (shown in the match) */
   private searching = new Map<TetrisConn, { key: QueueKey; rating: ShownRating | null }>();
@@ -436,6 +455,10 @@ export class TetrisLobby {
   }
 
   handle(conn: TetrisConn, msg: TetrisClientMessage): void {
+    if ('skin' in msg) {
+      const skin = cleanSkin(msg.skin);
+      if (skin) this.skinOf.set(conn, skin);
+    }
     switch (msg.type) {
       case 't-queue':
         void this.enqueue(conn, msg.mode, msg.ticket, msg.mobile === true);
@@ -533,6 +556,7 @@ export class TetrisLobby {
     this.where.get(conn)?.detach(conn); // leave any previous room
     this.where.delete(conn);
     this.where.set(conn, room);
+    room.setSkin(seat, this.skinOf.get(conn) ?? null);
     room.attach(conn, seat);
   }
 }
