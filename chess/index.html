@@ -181,7 +181,7 @@
               <label>Time
                 <select id="online-tc"></select>
               </label>
-              <label>Play as
+              <label id="online-color-label">Play as
                 <select id="online-color">
                   <option value="random">Random</option>
                   <option value="w">White</option>
@@ -194,10 +194,18 @@
               <span class="online-account"></span>
             </div>
             <p class="menu-error" id="menu-error" role="alert" hidden></p>
-            <button type="button" class="btn btn--primary menu-create" data-action="create-online" data-key="enter">Create game <kbd>Enter</kbd></button>
-            <p class="keys-note">You get a link to send your opponent.</p>
+            <button type="button" class="btn btn--primary menu-create" data-action="create-online" data-key="enter"><span id="online-go">Create game</span> <kbd>Enter</kbd></button>
+            <p class="keys-note" id="online-note">You get a link to send your opponent.</p>
           </div>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen" data-screen="searching">
+          <p class="menu-crumbs">Online › Rated</p>
+          <h2 class="menu-title">Finding an opponent…</h2>
+          <p class="menu-searching" id="search-status" aria-live="polite">Connecting…</p>
+          <p class="keys-note">Someone near your rating, with the same time control. The game starts by itself.</p>
+          <button type="button" class="btn btn--ghost menu-back" data-action="cancel-search">Cancel <kbd>Esc</kbd></button>
         </section>
 
         <section class="menu-screen" data-screen="colours">

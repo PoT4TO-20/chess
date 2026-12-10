@@ -48,6 +48,7 @@ import {
   closeMenu,
   menuBack,
   menuKey,
+  onCancelSearch,
   openMenu,
   prefs,
   renderMenu,
@@ -1491,6 +1492,10 @@ function saveToken(gameId: string, token: string): void {
   }
 }
 
+function clockTip(): void {
+  tip('clock', 'Online, your clock only runs on your turn. While you wait, you can drag your next move: it’s queued as a premove and plays the moment your opponent has moved.');
+}
+
 /** Start an online session. `hello` is the first message (create or join). */
 function startOnline(hello: ClientMessage, gameId: string | null): void {
   leaveOnline();
@@ -1498,7 +1503,8 @@ function startOnline(hello: ClientMessage, gameId: string | null): void {
   const session: OnlineSession = {
     client: null!,
     gameId,
-    rated: hello.type === 'create' && hello.rated === true,
+    rated: (hello.type === 'create' && hello.rated === true) || hello.type === 'find',
+    searching: hello.type === 'find' ? { since: Date.now(), count: 0 } : undefined,
     mixed: false,
     players: { w: null, b: null },
     ratingChange: null,
@@ -1517,7 +1523,7 @@ function startOnline(hello: ClientMessage, gameId: string | null): void {
   };
   ui.online = session;
   ui.myColor = null;
-  tip('clock', 'Online, your clock only runs on your turn. While you wait, you can drag your next move: it’s queued as a premove and plays the moment your opponent has moved.');
+  if (hello.type !== 'find') clockTip(); // (a search shows it once matched)
   ui.premoves = null;
   ui.resultDismissed = false;
   ui.resignArmed = false;
@@ -1549,7 +1555,19 @@ function leaveOnline(): void {
 function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
   switch (msg.type) {
     case 'state':
+      if (s.searching) {
+        // matched: the rated game is on
+        s.searching = undefined;
+        stopSearchTimer();
+        closeMenu();
+        clockTip();
+      }
       applyState(s, msg);
+      break;
+
+    case 'searching':
+      if (s.searching) s.searching.count = msg.count;
+      renderSearch();
       break;
 
     case 'move': {
@@ -1631,6 +1649,12 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
       break;
 
     case 'error':
+      if (s.searching) {
+        // couldn't search (signed out, server without accounts...): back to the setup
+        cancelSearch();
+        showMenuError(msg.message);
+        break;
+      }
       if (msg.fatal) {
         s.fatal = msg.message;
         s.client.stop();
@@ -1840,6 +1864,9 @@ document.addEventListener('click', (e) => {
     case 'menu-back':
       menuBack();
       break;
+    case 'cancel-search':
+      cancelSearch();
+      break;
     case 'menu-close':
       closeMenu();
       break;
@@ -1851,6 +1878,11 @@ document.addEventListener('click', (e) => {
       wantRated = actionEl!.dataset.rated === '1';
       document.getElementById('online-title')!.textContent = wantRated ? 'Rated game' : 'Casual game';
       document.getElementById('online-crumbs')!.textContent = `Online › ${wantRated ? 'Rated' : 'Casual'}`;
+      document.getElementById('online-color-label')!.hidden = wantRated;
+      document.getElementById('online-go')!.textContent = wantRated ? '🔍 Find opponent' : 'Create game';
+      document.getElementById('online-note')!.textContent = wantRated
+        ? 'We find someone near your rating who wants the same time control. Colours are random.'
+        : 'You get a link to send your opponent.';
       showMenuError('');
       openMenu('online-setup');
       void refreshAccount();
@@ -2025,12 +2057,51 @@ async function createOnline(): Promise<void> {
       return;
     }
     showMenuError('');
+    if (rated) {
+      // rated games are matchmade: wait on the searching screen until the server pairs us
+      startOnline({ type: 'find', tc, ticket, mobile: MOBILE }, null);
+      openMenu('searching');
+      renderSearch();
+      stopSearchTimer();
+      searchTimer = setInterval(renderSearch, 1000);
+      return;
+    }
     closeMenu();
     startOnline({ type: 'create', tc, color, rated, ticket, mobile: MOBILE }, null);
   } finally {
     createBtn.disabled = false;
   }
 }
+
+let searchTimer: ReturnType<typeof setInterval> | null = null;
+function stopSearchTimer(): void {
+  if (searchTimer) clearInterval(searchTimer);
+  searchTimer = null;
+}
+
+/** The searching screen's line: who else is looking, and for how long we have. */
+function renderSearch(): void {
+  const el = document.getElementById('search-status');
+  const search = ui.online?.searching;
+  if (!el || !search) return;
+  const secs = Math.floor((Date.now() - search.since) / 1000);
+  const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  const others = Math.max(0, search.count - 1);
+  const who = search.count === 0 ? 'Connecting…' : others === 0 ? 'Waiting for another player' : `${others} other ${others === 1 ? 'player' : 'players'} searching`;
+  el.textContent = `${who} · ${time}`;
+}
+
+/** Stop looking for a rated opponent and go back to the setup screen. */
+function cancelSearch(): void {
+  stopSearchTimer();
+  if (ui.online?.searching) {
+    ui.online.client.send({ type: 'unfind' });
+    leaveOnline();
+  }
+  openMenu('online-setup');
+  render();
+}
+onCancelSearch(cancelSearch);
 
 // Changing the time control changes which rating the lobby shows.
 document.querySelector('#online-tc')?.addEventListener('change', () => renderAccount(account));

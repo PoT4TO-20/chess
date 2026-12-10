@@ -378,3 +378,69 @@ describe('rated games', () => {
     expect(next.players()).toMatchObject({ w: { name: 'Bob' }, b: { name: 'Alice' } });
   });
 });
+
+describe('rated matchmaking', () => {
+  const SECRET = 'test-secret';
+  const ticket = (uid: string, name: string) => signTicket(SECRET, { uid, name }, Date.now() / 1000 + 600);
+  const BLITZ = { initialMs: 180_000, incrementMs: 2_000 };
+  const RAPID = { initialMs: 600_000, incrementMs: 0 };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('pairs two signed-in players with the same time control into a rated game', async () => {
+    const lobby = new Lobby({ ticketSecret: SECRET });
+    const alice = new FakeConn();
+    const bob = new FakeConn();
+    lobby.handle(alice, { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(alice.last('searching')).toEqual({ type: 'searching', count: 1 });
+    lobby.handle(bob, { type: 'find', tc: BLITZ, ticket: ticket('ub', 'Bob') });
+    await vi.advanceTimersByTimeAsync(0);
+    const a = alice.last('state');
+    const b = bob.last('state');
+    expect(a.gameId).toBe(b.gameId);
+    expect(a.rated).toBe(true);
+    expect(a.tc).toEqual(BLITZ);
+    expect(new Set([a.you, b.you])).toEqual(new Set(['w', 'b']));
+    expect(a.token).toBeTruthy();
+    expect(lobby.rooms.size).toBe(1);
+  });
+
+  it("doesn't pair different time controls, devices, or the same account", async () => {
+    const lobby = new Lobby({ ticketSecret: SECRET });
+    const conns = [new FakeConn(), new FakeConn(), new FakeConn(), new FakeConn()];
+    lobby.handle(conns[0], { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
+    lobby.handle(conns[1], { type: 'find', tc: RAPID, ticket: ticket('ub', 'Bob') });
+    lobby.handle(conns[2], { type: 'find', tc: BLITZ, ticket: ticket('uc', 'Cat'), mobile: true });
+    lobby.handle(conns[3], { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lobby.rooms.size).toBe(0);
+    for (const c of conns) expect(c.has('state')).toBe(false);
+  });
+
+  it('needs a ticket', async () => {
+    const lobby = new Lobby({ ticketSecret: SECRET });
+    const conn = new FakeConn();
+    lobby.handle(conn, { type: 'find', tc: BLITZ });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(conn.last('error').message).toMatch(/Sign in/);
+  });
+
+  it('cancelling or leaving takes you out of the search', async () => {
+    const lobby = new Lobby({ ticketSecret: SECRET });
+    const alice = new FakeConn();
+    const bob = new FakeConn();
+    const cat = new FakeConn();
+    lobby.handle(alice, { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
+    lobby.handle(bob, { type: 'find', tc: RAPID, ticket: ticket('ub', 'Bob') });
+    await vi.advanceTimersByTimeAsync(0);
+    lobby.handle(alice, { type: 'unfind' });
+    lobby.disconnect(bob);
+    lobby.handle(cat, { type: 'find', tc: BLITZ, ticket: ticket('uc', 'Cat') });
+    const dan = new FakeConn();
+    lobby.handle(dan, { type: 'find', tc: RAPID, ticket: ticket('ud', 'Dan') });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lobby.rooms.size).toBe(0);
+    expect(cat.last('searching').count).toBe(1);
+  });
+});

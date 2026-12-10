@@ -11,6 +11,8 @@ import { rankText } from '../net/ranks';
 import type { Color } from '../types';
 
 export interface OnlineSession {
+  /** still looking for a rated opponent (matchmaking): no game yet */
+  searching?: { since: number; count: number };
   rated: boolean;
   /** rated, but a computer player met a phone player: it won't count for ranks */
   mixed: boolean;
@@ -213,9 +215,10 @@ export function renderClocks(s: OnlineSession | null): void {
 /** The online panel: the invite link and in-game controls. */
 export function renderOnlinePanel(s: OnlineSession | null, resignArmed: boolean): void {
   // the lobby is in the menu (Play › Online); the side panel only shows a game
-  panelEl.hidden = s === null;
-  gameEl.hidden = s === null;
-  if (!s) return;
+  // (while matchmaking there's no game yet: the menu shows the search)
+  panelEl.hidden = s === null || !!s.searching;
+  gameEl.hidden = s === null || !!s.searching;
+  if (!s || s.searching) return;
 
   const waiting = s.gameId !== null && s.you !== null && !s.seated[other(s.you)] && !s.result;
   inviteEl.hidden = !waiting;

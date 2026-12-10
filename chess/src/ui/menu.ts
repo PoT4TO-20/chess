@@ -7,13 +7,14 @@
 //  (localStorage "chess:board" and "chess:prefs").
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type MenuScreen = 'home' | 'play' | 'online' | 'online-setup' | 'colours' | 'settings' | 'keys';
+export type MenuScreen = 'home' | 'play' | 'online' | 'online-setup' | 'searching' | 'colours' | 'settings' | 'keys';
 
 const PARENT: Record<MenuScreen, MenuScreen | null> = {
   home: null,
   play: 'home',
   online: 'play',
   'online-setup': 'online',
+  searching: 'online-setup',
   colours: 'home',
   settings: 'home',
   keys: 'settings',
@@ -95,8 +96,15 @@ export function closeMenu(): void {
   menuEl.hidden = true;
 }
 
+/** Called instead of going back from the searching screen (it cancels the search). */
+let cancelSearch: () => void = () => {};
+export function onCancelSearch(fn: () => void): void {
+  cancelSearch = fn;
+}
+
 /** Up one level; from Home the menu closes. */
 export function menuBack(): void {
+  if (screen === 'searching') return cancelSearch();
   const parent = PARENT[screen];
   if (parent) openMenu(parent);
   else closeMenu();
