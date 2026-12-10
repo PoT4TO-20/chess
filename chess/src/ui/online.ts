@@ -55,7 +55,7 @@ const COLOR_NAME: Record<Color, string> = { w: 'White', b: 'Black' };
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-const lobbyEl = $('.online-lobby');
+const panelEl = $('#online-panel');
 const gameEl = $('.online-game');
 const tcSelect = $<HTMLSelectElement>('#online-tc');
 const colorSelect = $<HTMLSelectElement>('#online-color');
@@ -210,9 +210,10 @@ export function renderClocks(s: OnlineSession | null): void {
   }
 }
 
-/** The online panel: lobby form, or invite link + in-game controls. */
+/** The online panel: the invite link and in-game controls. */
 export function renderOnlinePanel(s: OnlineSession | null, resignArmed: boolean): void {
-  lobbyEl.hidden = s !== null;
+  // the lobby is in the menu (Play › Online); the side panel only shows a game
+  panelEl.hidden = s === null;
   gameEl.hidden = s === null;
   if (!s) return;
 
