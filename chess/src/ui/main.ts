@@ -594,6 +594,9 @@ function renderResult(status: GameStatus | null): void {
   renderResultButton();
   renderRatingChange();
   const onlineResult = ui.online?.result;
+  // Show board hid the result: a button brings it back
+  const finished = !!onlineResult || (!!status && status.kind !== 'playing');
+  document.getElementById('result-again')!.hidden = !(finished && ui.resultDismissed && !ui.lesson);
   if (onlineResult && !ui.resultDismissed) {
     const text = describeResult(onlineResult);
     kicker.textContent = text.kicker;
@@ -1920,6 +1923,10 @@ document.addEventListener('click', (e) => {
       ui.resultDismissed = true;
       render();
       break;
+    case 'result-again':
+      ui.resultDismissed = false;
+      render();
+      break;
     case 'cancel-promotion':
       ui.promotion = null;
       render();
@@ -2013,6 +2020,12 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const action = actionFor(keyOf(e));
+  if (keyOf(e) === 'b' && !e.repeat && (!resultEl.hidden || !document.getElementById('result-again')!.hidden)) {
+    // Show board / back to the result
+    ui.resultDismissed = !resultEl.hidden;
+    render();
+    return;
+  }
   if (action === 'flip') {
     flip();
   } else if (action === 'sound') {
