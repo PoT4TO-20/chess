@@ -67,6 +67,9 @@ export type ClientMessage =
    */
   | { type: 'create'; tc: TimeControl; color: Color | 'random'; rated?: boolean; ticket?: string; mobile?: boolean }
   | { type: 'join'; gameId: string; token?: string; ticket?: string; mobile?: boolean }
+  /** Rated matchmaking: wait for a signed-in opponent near your rating, same time control and device kind. */
+  | { type: 'find'; tc: TimeControl; ticket?: string; mobile?: boolean }
+  | { type: 'unfind' }
   | { type: 'move'; uci: string; ply: number }
   | { type: 'resign' }
   | { type: 'draw-offer' }
@@ -116,4 +119,6 @@ export type ServerMessage =
   | { type: 'ratings'; change: RatingChange }
   /** the other player is on the other kind of device: this rated game won't count */
   | { type: 'mixed' }
+  /** still looking for a rated opponent; count = players searching with this time control */
+  | { type: 'searching'; count: number }
   | { type: 'error'; message: string; fatal?: boolean };

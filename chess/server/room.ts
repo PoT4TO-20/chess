@@ -36,6 +36,7 @@ import {
 } from './ratings';
 import { leagueId } from './leagues';
 import { type Identity, verifyTicket } from './tickets';
+import { MatchQueue, type QueueEntry } from './matchmaking';
 
 export interface Conn {
   send(msg: ServerMessage): void;
@@ -450,6 +451,10 @@ export class Lobby {
   private where = new Map<Conn, Room>();
   readonly store: RatingStore;
   private ticketSecret: string | undefined;
+  /** rated matchmaking: one queue per time control and device kind ("60000+2000", "60000+2000-m") */
+  private queues = new Map<string, MatchQueue<Conn>>();
+  /** which queue each searching connection is in (also: a search still loading its rating) */
+  private searching = new Map<Conn, string>();
 
   constructor(opts: LobbyOptions = {}) {
     this.store = opts.store ?? memoryStore();
@@ -480,6 +485,12 @@ export class Lobby {
         this.enter(conn, room, token, who);
         return;
       }
+      case 'find':
+        void this.find(conn, msg.tc, msg.ticket, msg.mobile === true);
+        return;
+      case 'unfind':
+        this.unfind(conn);
+        return;
       case 'join': {
         const room = typeof msg.gameId === 'string' ? this.rooms.get(msg.gameId) : undefined;
         if (!room) return conn.send({ type: 'error', message: 'Game not found', fatal: true });
@@ -526,7 +537,58 @@ export class Lobby {
     if (error) conn.send({ type: 'error', message: error });
   }
 
+  /** Look for a rated opponent with the same time control on the same kind of device. */
+  private async find(conn: Conn, rawTc: unknown, ticket: unknown, mobile: boolean): Promise<void> {
+    const tc = validTimeControl(rawTc);
+    if (!tc) return conn.send({ type: 'error', message: 'Invalid time control' });
+    if (!this.ticketSecret) return conn.send({ type: 'error', message: "Rated games aren't available right now." });
+    const who = verifyTicket(ticket, this.ticketSecret);
+    if (!who) return conn.send({ type: 'error', message: 'Sign in on the site to play rated games.' });
+    this.disconnect(conn); // out of any room or other search
+    const key = `${tc.initialMs}+${tc.incrementMs}${mobile ? '-m' : ''}`;
+    this.searching.set(conn, key);
+    let rating = 1500;
+    try {
+      const rec = (await this.store.get(who.uid, leagueId(speedOf(tc), mobile))) ?? freshRecord();
+      rating = rec.r;
+    } catch (err) {
+      console.error('Loading a rating failed', err);
+    }
+    if (this.searching.get(conn) !== key) return; // cancelled meanwhile
+    let queue = this.queues.get(key);
+    if (!queue) {
+      queue = new MatchQueue<Conn>(
+        (a, b) => this.startRated(tc, mobile, a, b),
+        (entries) => {
+          for (const e of entries) e.conn.send({ type: 'searching', count: entries.length });
+        },
+      );
+      this.queues.set(key, queue);
+    }
+    queue.add({ conn, who, rating, since: Date.now() });
+  }
+
+  private unfind(conn: Conn): void {
+    const key = this.searching.get(conn);
+    if (key === undefined) return;
+    this.searching.delete(conn);
+    this.queues.get(key)?.remove(conn);
+  }
+
+  /** Two players matched: a rated room with random colours, and both are in it. */
+  private startRated(tc: TimeControl, mobile: boolean, a: QueueEntry<Conn>, b: QueueEntry<Conn>): void {
+    this.searching.delete(a.conn);
+    this.searching.delete(b.conn);
+    const room = this.createRoom(tc, true, mobile);
+    const [w, bl] = Math.random() < 0.5 ? [a, b] : [b, a];
+    const wToken = room.addSeat('w', w.who);
+    const bToken = room.addSeat('b', bl.who);
+    this.enter(w.conn, room, wToken, w.who, mobile);
+    this.enter(bl.conn, room, bToken, bl.who, mobile);
+  }
+
   disconnect(conn: Conn): void {
+    this.unfind(conn);
     this.where.get(conn)?.detach(conn);
     this.where.delete(conn);
   }
