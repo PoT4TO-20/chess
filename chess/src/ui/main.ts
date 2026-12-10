@@ -41,7 +41,19 @@ const ticketOf = (a: Account) => (a.kind === 'signed-in' ? a.ticket : undefined)
 const nameOf = (color: Color) => ui.online?.players[color]?.name ?? COLOR_NAME[color];
 import { pieceUrl } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
-import { applySlides, clearSlides, queueSlide } from './slides';
+import { applySlides, clearSlides, queueSlide, setSlidesEnabled } from './slides';
+import {
+  type MenuScreen,
+  applyLook,
+  closeMenu,
+  menuBack,
+  menuKey,
+  openMenu,
+  prefs,
+  renderMenu,
+  setBoardColour,
+  togglePref,
+} from './menu';
 import { type SoundKind, isMuted, playSound, setMuted, unlockAudio } from './sound';
 import { KEY_ACTIONS, type KeyAction, actionFor, bindKey, bindings, keyName, keyOf, resetKeys } from './keys';
 import {
@@ -361,6 +373,7 @@ function render(): void {
   soundBtn.setAttribute('aria-pressed', String(!isMuted()));
   soundBtn.classList.toggle('is-muted', isMuted());
   soundBtn.title = isMuted() ? 'Sound off (M)' : 'Sound on (M)';
+  renderMenu({ muted: isMuted(), flipped: ui.flipped });
 }
 
 function coord(kind: 'rank' | 'file', text: string): HTMLElement {
@@ -1207,6 +1220,7 @@ function exitLesson(): void {
 
 function openLessons(): void {
   if (ui.online) return; // not in the middle of an online game
+  closeMenu();
   const next = nextLesson();
   coach.lessons(
     {
@@ -1222,7 +1236,10 @@ function openLessons(): void {
     (action) => {
       if (action.startsWith('start:')) startLesson(action.slice(6));
       else if (action === 'rank') openRank(true);
-      else coach.close();
+      else {
+        coach.close();
+        if (!ui.lesson) openMenu('play'); // closed the list: back to the menu it came from
+      }
     },
   );
 }
@@ -1268,10 +1285,11 @@ function rankData(): RankData {
 
 function renderRankLine(): void {
   shownRank = Math.max(shownRank, rank());
-  const host = document.getElementById('rank-line');
-  if (!host) return;
   const d = rankData();
-  coach.rankLine(host, { rank: d.rank, xp: d.xp, next: d.next?.xp ?? null }, () => openRank(false));
+  for (const id of ['rank-line', 'menu-rank']) {
+    const host = document.getElementById(id);
+    if (host) coach.rankLine(host, { rank: d.rank, xp: d.xp, next: d.next?.xp ?? null }, () => openRank(false));
+  }
 }
 
 function openRank(fromLessons: boolean): void {
@@ -1323,12 +1341,12 @@ function countGameEnd(): void {
 
 function showWelcome(): void {
   markWelcomed();
+  closeMenu();
   coach.welcome({ game: 'Chess', ranks: RANKS }, (action) => {
     coach.close();
-    if (action === 'start') {
-      const first = nextLesson();
-      if (first) startLesson(first.id);
-    }
+    const first = action === 'start' ? nextLesson() : null;
+    if (first) startLesson(first.id);
+    else openMenu(); // "Just play": pick what to play
   });
 }
 
@@ -1809,8 +1827,43 @@ document.addEventListener('click', (e) => {
     renderKeys('');
     return;
   }
-  const action = (e.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
+  const actionEl = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
+  const action = actionEl?.dataset.action;
   switch (action) {
+    // ── The menu (ui/menu.ts) ──
+    case 'menu':
+      openMenu();
+      break;
+    case 'menu-go':
+      openMenu(actionEl!.dataset.to as MenuScreen);
+      break;
+    case 'menu-back':
+      menuBack();
+      break;
+    case 'menu-close':
+      closeMenu();
+      break;
+    case 'menu-local':
+      closeMenu();
+      newGame();
+      break;
+    case 'menu-online':
+      wantRated = actionEl!.dataset.rated === '1';
+      document.getElementById('online-title')!.textContent = wantRated ? 'Rated game' : 'Casual game';
+      document.getElementById('online-crumbs')!.textContent = `Online › ${wantRated ? 'Rated' : 'Casual'}`;
+      showMenuError('');
+      openMenu('online-setup');
+      void refreshAccount();
+      break;
+    case 'board':
+      setBoardColour(actionEl!.dataset.board ?? '');
+      render();
+      break;
+    case 'pref':
+      togglePref(actionEl!.dataset.pref ?? '');
+      setSlidesEnabled(prefs.anim);
+      render();
+      break;
     case 'lessons':
       openLessons();
       break;
@@ -1919,6 +1972,7 @@ document.addEventListener('keydown', (e) => {
     renderKeys(e.key === 'Escape' ? '' : bindKey(action, slot, keyOf(e)));
     return;
   }
+  if (menuKey(e)) return;
   if ((e.target as HTMLElement).closest('input, select, textarea')) return;
   if ((e.ctrlKey || e.metaKey) && keyOf(e) === 'z') {
     e.preventDefault();
@@ -1943,19 +1997,35 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+/** Rated or Casual, picked in the menu (Play › Online). */
+let wantRated = false;
+
+function showMenuError(text: string): void {
+  const el = document.getElementById('menu-error');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = !text;
+}
+
 /** Create an online game; rated ones carry a fresh ticket proving who you are. */
 async function createOnline(): Promise<void> {
-  const { tc, color, rated } = readLobbyForm();
+  const { tc, color } = readLobbyForm();
+  const rated = wantRated;
   const createBtn = document.querySelector<HTMLButtonElement>('[data-action="create-online"]')!;
   createBtn.disabled = true;
   try {
     const acct = await refreshAccount();
     const ticket = ticketOf(acct);
     if (rated && !ticket) {
-      actionErrors = ['Sign in on the site to play rated games.'];
-      render();
+      showMenuError(
+        acct.kind === 'unavailable'
+          ? 'Rated games need the site’s accounts. Play a casual game instead.'
+          : 'Sign in on the site to play rated games (the link above), or play a casual game.',
+      );
       return;
     }
+    showMenuError('');
+    closeMenu();
     startOnline({ type: 'create', tc, color, rated, ticket, mobile: MOBILE }, null);
   } finally {
     createBtn.disabled = false;
@@ -1967,8 +2037,12 @@ document.querySelector('#online-tc')?.addEventListener('change', () => renderAcc
 
 // Start: a local game, or join the online game in the link (?game=<id>).
 const linkedGame = new URLSearchParams(location.search).get('game');
+applyLook();
+setSlidesEnabled(prefs.anim);
 newGame();
 renderKeys();
+// the start menu, unless the link says what to open (a game, a position, the lessons)
+if (!linkedGame && !new URLSearchParams(location.search).get('fen') && !wantLessons) openMenu();
 void (async () => {
   const acct = await refreshAccount(); // also shows the Rated switch if the site has accounts
   if (linkedGame) {

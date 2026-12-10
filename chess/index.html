@@ -76,7 +76,7 @@
         </div>
 
         <div class="controls">
-          <button type="button" class="btn btn--primary" data-action="new">New game</button>
+          <button type="button" class="btn btn--primary" data-action="menu" title="Menu (Esc)">☰ Menu</button>
           <button type="button" class="btn" data-action="undo" title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" class="btn" data-action="flip" title="Flip board (F)">Flip</button>
           <button type="button" class="btn btn--icon" data-action="sound" title="Sound on (M)" aria-label="Sound" aria-pressed="true">
@@ -93,29 +93,8 @@
         <div id="rank-line" class="rank-line"></div>
         <button type="button" class="btn btn--ghost practice-btn" data-action="lessons">🎓 Lessons</button>
 
-        <!-- Online play (filled in by ui/online.ts) -->
-        <section class="online" aria-label="Online play">
-          <div class="online-lobby">
-            <h2>Play a friend online</h2>
-            <div class="online-row">
-              <label>Time
-                <select id="online-tc"></select>
-              </label>
-              <label>Play as
-                <select id="online-color">
-                  <option value="random">Random</option>
-                  <option value="w">White</option>
-                  <option value="b">Black</option>
-                </select>
-              </label>
-            </div>
-            <div class="online-rated" hidden>
-              <label class="check"><input type="checkbox" id="online-rated" checked /> Rated game</label>
-              <span class="online-account"></span>
-            </div>
-            <button type="button" class="btn btn--primary" data-action="create-online">Create game</button>
-          </div>
-
+        <!-- Online play (filled in by ui/online.ts; the lobby is in the menu) -->
+        <section class="online" id="online-panel" aria-label="Online play" hidden>
           <div class="online-game" hidden>
             <p class="online-info" role="status"></p>
             <div class="online-invite" hidden>
@@ -146,15 +125,116 @@
         </section>
 
         <p class="hint" id="hint">Click or drag to move</p>
-        <details class="keys">
-          <summary>Change keys</summary>
+      </aside>
+    </main>
+
+    <!-- The start menu (ui/menu.ts): Home → Play / Board colours / Settings -->
+    <div id="menu" class="menu" hidden>
+      <div class="menu-card" role="dialog" aria-label="Menu">
+        <section class="menu-screen" data-screen="home">
+          <h2 class="menu-title">Chess</h2>
+          <div id="menu-rank" class="rank-line"></div>
+          <button type="button" class="menu-choice is-main" data-action="menu-go" data-to="play" data-key="1">
+            <span class="menu-name">Play <kbd>1</kbd></span><span class="menu-about">Pass and play, online or lessons</span>
+          </button>
+          <button type="button" class="menu-choice" data-action="menu-go" data-to="colours" data-key="2">
+            <span class="menu-name">Board colours <kbd>2</kbd></span><span class="menu-about">Green, brown, blue or grey</span>
+          </button>
+          <button type="button" class="menu-choice" data-action="menu-go" data-to="settings" data-key="3">
+            <span class="menu-name">Settings <kbd>3</kbd></span><span class="menu-about">Sound, highlights, animation<span class="no-touch">, keys</span></span>
+          </button>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-close">Back to the board <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen" data-screen="play">
+          <p class="menu-crumbs">Chess › Play</p>
+          <h2 class="menu-title">Play</h2>
+          <button type="button" class="menu-choice is-main" data-action="menu-local" data-key="1">
+            <span class="menu-name">Pass and play <kbd>1</kbd></span><span class="menu-about">Two players on this device</span>
+          </button>
+          <button type="button" class="menu-choice" data-action="menu-go" data-to="online" data-key="2">
+            <span class="menu-name">Online <kbd>2</kbd></span><span class="menu-about">Rated or casual, against a friend with a link</span>
+          </button>
+          <button type="button" class="menu-choice" data-action="lessons" data-key="3">
+            <span class="menu-name">🎓 Lessons <kbd>3</kbd></span><span class="menu-about">Learn the moves and the tricks, step by step</span>
+          </button>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen" data-screen="online">
+          <p class="menu-crumbs">Play › Online</p>
+          <h2 class="menu-title">Online</h2>
+          <button type="button" class="menu-choice is-main" data-action="menu-online" data-rated="1" data-key="1">
+            <span class="menu-name">Rated <kbd>1</kbd></span><span class="menu-about">Counts for your rating. Needs an account on the site</span>
+          </button>
+          <button type="button" class="menu-choice" data-action="menu-online" data-rated="0" data-key="2">
+            <span class="menu-name">Casual <kbd>2</kbd></span><span class="menu-about">Just for fun: no rating changes</span>
+          </button>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen online" data-screen="online-setup">
+          <p class="menu-crumbs" id="online-crumbs">Online › Casual</p>
+          <h2 class="menu-title" id="online-title">Casual game</h2>
+          <div class="online-lobby">
+            <div class="online-row">
+              <label>Time
+                <select id="online-tc"></select>
+              </label>
+              <label>Play as
+                <select id="online-color">
+                  <option value="random">Random</option>
+                  <option value="w">White</option>
+                  <option value="b">Black</option>
+                </select>
+              </label>
+            </div>
+            <div class="online-rated" hidden>
+              <input type="checkbox" id="online-rated" hidden />
+              <span class="online-account"></span>
+            </div>
+            <p class="menu-error" id="menu-error" role="alert" hidden></p>
+            <button type="button" class="btn btn--primary menu-create" data-action="create-online" data-key="enter">Create game <kbd>Enter</kbd></button>
+            <p class="keys-note">You get a link to send your opponent.</p>
+          </div>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen" data-screen="colours">
+          <p class="menu-crumbs">Chess › Board colours</p>
+          <h2 class="menu-title">Board colours</h2>
+          <div class="menu-colours">
+            <button type="button" class="menu-colour" data-action="board" data-board="green" data-key="1"><span class="swatch"></span>Green <kbd>1</kbd></button>
+            <button type="button" class="menu-colour" data-action="board" data-board="brown" data-key="2"><span class="swatch"></span>Brown <kbd>2</kbd></button>
+            <button type="button" class="menu-colour" data-action="board" data-board="blue" data-key="3"><span class="swatch"></span>Blue <kbd>3</kbd></button>
+            <button type="button" class="menu-colour" data-action="board" data-board="grey" data-key="4"><span class="swatch"></span>Grey <kbd>4</kbd></button>
+          </div>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen" data-screen="settings">
+          <p class="menu-crumbs">Chess › Settings</p>
+          <h2 class="menu-title">Settings</h2>
+          <button type="button" class="menu-toggle" data-action="sound" data-key="1"><span>Sound <kbd>1</kbd></span><b id="pref-sound"></b></button>
+          <button type="button" class="menu-toggle" data-action="pref" data-pref="last" data-key="2"><span>Last-move highlight <kbd>2</kbd></span><b id="pref-last"></b></button>
+          <button type="button" class="menu-toggle" data-action="pref" data-pref="dots" data-key="3"><span>Legal-move dots <kbd>3</kbd></span><b id="pref-dots"></b></button>
+          <button type="button" class="menu-toggle" data-action="pref" data-pref="anim" data-key="4"><span>Piece animation <kbd>4</kbd></span><b id="pref-anim"></b></button>
+          <button type="button" class="menu-toggle" data-action="flip" data-key="5"><span>Flip the board <kbd>5</kbd></span><b id="pref-flip"></b></button>
+          <button type="button" class="menu-toggle no-touch" data-action="menu-go" data-to="keys" data-key="6"><span>Keys <kbd>6</kbd></span><b>›</b></button>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen keys" data-screen="keys">
+          <p class="menu-crumbs">Settings › Keys</p>
+          <h2 class="menu-title">Keys</h2>
           <p class="keys-note">Click a key, then press the new one (<kbd>Esc</kbd> cancels). <kbd>Ctrl</kbd>+<kbd>Z</kbd> always undoes.</p>
           <div id="binds"></div>
           <p class="keys-note" id="bind-note"></p>
           <button type="button" class="btn btn--ghost" data-action="keys-reset">Reset keys</button>
-        </details>
-      </aside>
-    </main>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+      </div>
+    </div>
 
     <script type="module" src="/src/ui/main.ts"></script>
   </body>

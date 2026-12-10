@@ -20,6 +20,12 @@ interface Slide {
 }
 
 let slides: Slide[] = [];
+/** Settings → Piece animation (ui/menu.ts): off, pieces jump straight to their square. */
+let enabled = true;
+export function setSlidesEnabled(on: boolean): void {
+  enabled = on;
+  if (!on) slides = [];
+}
 
 function reducedMotion(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -27,7 +33,7 @@ function reducedMotion(): boolean {
 
 /** Remember that a piece moved from `from` to `to`; the next render animates it. */
 export function queueSlide(from: Square, to: Square): void {
-  if (from === to || reducedMotion()) return;
+  if (from === to || !enabled || reducedMotion()) return;
   const now = performance.now();
   // A newer slide onto the same square replaces an older one.
   slides = slides.filter((s) => s.to !== to && now - s.start < DURATION_MS);
