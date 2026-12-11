@@ -60,6 +60,15 @@ describe('joining', () => {
     expect(conn.last('error')).toMatchObject({ message: 'Game not found', fatal: true });
   });
 
+  it('a game action outside a game, and an unknown message, each say so', () => {
+    const conn = new FakeConn();
+    const lobby = new Lobby();
+    lobby.handle(conn, { type: 'resign' });
+    expect(conn.last('error').message).toBe('Not in a game');
+    lobby.handle(conn, { type: 'nonsense' } as unknown as ClientMessage);
+    expect(conn.last('error').message).toBe('Unknown message');
+  });
+
   it('rejects silly time controls', () => {
     const conn = new FakeConn();
     new Lobby().handle(conn, { type: 'create', tc: { initialMs: 1, incrementMs: 0 }, color: 'w' });

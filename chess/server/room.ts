@@ -446,6 +446,9 @@ export interface LobbyOptions {
   ticketSecret?: string;
 }
 
+/** The messages that act on the game you're in. */
+const IN_GAME = new Set(['move', 'resign', 'draw-offer', 'draw-accept', 'draw-decline', 'rematch-offer', 'rematch-accept']);
+
 export class Lobby {
   readonly rooms = new Map<string, Room>();
   private where = new Map<Conn, Room>();
@@ -500,8 +503,11 @@ export class Lobby {
       }
     }
 
+    // a message this server doesn't know (a newer page than the server): say so, rather
+    // than "not in a game"
+    if (!IN_GAME.has(String(msg.type))) return conn.send({ type: 'error', message: 'Unknown message' });
     const room = this.where.get(conn);
-    if (!room) return conn.send({ type: 'error', message: 'Join a game first' });
+    if (!room) return conn.send({ type: 'error', message: 'Not in a game' });
     const color = room.colorOf(conn);
     if (!color) return conn.send({ type: 'error', message: 'Spectators can only watch' });
     room.lastActivity = Date.now();
