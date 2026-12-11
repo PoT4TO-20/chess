@@ -1655,18 +1655,36 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
       if (s.searching) {
         // couldn't search (signed out, server without accounts...): back to the setup
         cancelSearch();
-        showMenuError(msg.message);
+        showMenuError(serverError(msg.message, s));
         break;
       }
       if (msg.fatal) {
-        s.fatal = msg.message;
+        s.fatal = serverError(msg.message, s);
         s.client.stop();
       } else {
-        actionErrors = [msg.message];
+        actionErrors = [serverError(msg.message, s)];
         console.warn('Server:', msg.message);
       }
       render();
       break;
+  }
+}
+
+/** The server's short errors, said so a player knows what happened and what to do. */
+function serverError(message: string, s: OnlineSession): string {
+  switch (message) {
+    case 'Game not found':
+      // we were in this game: the server restarted (an update, or it slept) and games live in its memory
+      return s.you !== null || s.moves > 0
+        ? 'The game server restarted, so this game ended. Start a new one from Menu.'
+        : 'This game no longer exists: the link is old, or the server restarted. Start a new one from Menu.';
+    case 'Unknown message':
+    case 'Join a game first': // (what older servers said to anything they didn't know)
+      return 'The game server is being updated. Try again in a minute.';
+    case 'Not in a game':
+      return 'You’re not in a game right now. Start one from Menu.';
+    default:
+      return message;
   }
 }
 
