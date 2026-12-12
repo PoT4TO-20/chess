@@ -148,11 +148,19 @@ function close(): void {
 }
 
 const num = (x: number) => Math.round(x || 0).toLocaleString('en-US');
+/** Big counts, short: 950, 50.5K, 1.2M, 3B (rounded down; the website's src/lib.js shortNum). */
+const short = (x: number): string => {
+  const n = Math.max(0, Math.floor(Number(x) || 0));
+  if (n < 1000) return String(n);
+  for (const [v, s] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const)
+    if (n >= v) return (n >= v * 100 ? Math.floor(n / v) : Math.floor((n / v) * 10) / 10) + s;
+  return String(n);
+};
 function xpBar(xp: number, next: number | null | undefined): string {
   const pct = next ? Math.min(100, Math.round((100 * xp) / next)) : 100;
   return `<span class="coach-xp" role="progressbar" aria-label="XP" aria-valuemin="0" aria-valuemax="${next || xp}" aria-valuenow="${xp}">
       <span style="width:${pct}%"></span></span>
-    <span class="coach-xp-text">${next ? `${num(xp)} / ${num(next)} XP` : `${num(xp)} XP`}</span>`;
+    <span class="coach-xp-text">${next ? `${short(xp)} / ${short(next)} XP` : `${short(xp)} XP`}</span>`;
 }
 
 function welcome(d: { game: string; ranks: Rank[] }, onAction: Handler): void {
@@ -177,7 +185,7 @@ function rank(d: RankData, onAction: Handler): void {
   const goals = d.goals
     .map(
       (g) => `<li class="${g.done ? 'done' : ''}"><span class="coach-check" aria-hidden="true">${g.done ? '✓' : ''}</span>
-        <span>${esc(g.text)}</span>${g.need ? `<small>${num(Math.min(g.have ?? 0, g.need))} / ${num(g.need)}</small>` : ''}
+        <span>${esc(g.text)}</span>${g.need ? `<small>${short(Math.min(g.have ?? 0, g.need))} / ${short(g.need)}</small>` : ''}
         ${g.done ? '<span class="sr-only"> (done)</span>' : ''}</li>`,
     )
     .join('');
