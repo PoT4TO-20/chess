@@ -157,11 +157,13 @@ function xpBar(xp: number, next: number | null | undefined): string {
 
 function welcome(d: { game: string; ranks: Rank[] }, onAction: Handler): void {
   const [a, b, c] = d.ranks;
+  const top = d.ranks[d.ranks.length - 1];
   open(
     `<h2 class="coach-h">Welcome to ${esc(d.game)}!</h2>
      <div class="coach-rank-big" aria-hidden="true">${a.emoji}</div>
      <p class="coach-sub">You start as a <b>${esc(a.label)}</b>. Earn XP by playing, finish lessons and hit the goals
-       to become a <b>${b.emoji} ${esc(b.label)}</b>, then a <b>${c.emoji} ${esc(c.label)}</b>.</p>
+       to become a <b>${b.emoji} ${esc(b.label)}</b>, then a <b>${c.emoji} ${esc(c.label)}</b>${
+         top !== c ? `, and keep climbing all the way to <b>${top.emoji} ${esc(top.label)}</b>` : ''}.</p>
      <div class="coach-col">
        <button type="button" class="coach-btn coach-btn--main" data-coach="start">Start the first lesson →</button>
        <button type="button" class="coach-btn" data-coach="play">Just play</button>

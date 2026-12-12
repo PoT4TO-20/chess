@@ -937,25 +937,35 @@ const lessonHost = $('#practice');
 coach.init(lessonHost);
 
 // ── Ranks ──
-// Everyone starts as a Sprout and earns Spud, then Hot Potato, by meeting every
+// Everyone starts as a Sprout and earns Spud, Hot Potato and up to Cosmic Tater, by meeting every
 // goal of the rank: lessons, online games and XP. The rank is never stored or
 // picked: rank() works it out. Keep in step with the website's src/lessons.js.
 const RANKS = [
   { emoji: '🌱', label: 'Sprout' },
   { emoji: '🥔', label: 'Spud' },
   { emoji: '🔥', label: 'Hot Potato' },
+  { emoji: '🌟', label: 'Super Spud' },
+  { emoji: '🧙', label: 'Spud Sage' },
+  { emoji: '👑', label: 'Tater Royalty' },
+  { emoji: '🛰️', label: 'Spudnik' },
+  { emoji: '🌌', label: 'Cosmic Tater' },
 ];
 type Goal = { tier: Lesson['tier'] } | { key: 'games' | 'wins'; need: number; text: string } | { xp: number };
 const RANK_GOALS: Goal[][] = [
   [{ tier: 'basics' }, { key: 'games', need: 5, text: 'Online games finished' }, { xp: 750 }],
   [{ tier: 'smarter' }, { key: 'games', need: 25, text: 'Online games finished' }, { key: 'wins', need: 10, text: 'Online wins' }, { xp: 5000 }],
+  [{ tier: 'advanced' }, { key: 'games', need: 50, text: 'Online games finished' }, { key: 'wins', need: 25, text: 'Online wins' }, { xp: 10_000 }],
+  [{ key: 'games', need: 100, text: 'Online games finished' }, { key: 'wins', need: 50, text: 'Online wins' }, { xp: 20_000 }],
+  [{ key: 'games', need: 200, text: 'Online games finished' }, { key: 'wins', need: 100, text: 'Online wins' }, { xp: 35_000 }],
+  [{ key: 'games', need: 350, text: 'Online games finished' }, { key: 'wins', need: 175, text: 'Online wins' }, { xp: 60_000 }],
+  [{ key: 'games', need: 500, text: 'Online games finished' }, { key: 'wins', need: 250, text: 'Online wins' }, { xp: 100_000 }],
 ];
-const TIER_NAMES: Record<string, string> = { basics: 'Basics', smarter: 'Play smarter' };
-/** Which tiers each rank is pointed to first. */
+const TIER_NAMES: Record<string, string> = { basics: 'Basics', smarter: 'Play smarter', advanced: 'Advanced' };
+/** Which tiers each rank is pointed to first (from Hot Potato on: Advanced first). */
 const RANK_TIERS: Lesson['tier'][][] = [
   ['basics', 'smarter', 'advanced'],
   ['smarter', 'advanced', 'basics'],
-  ['advanced', 'smarter', 'basics'],
+  ...RANKS.slice(2).map((): Lesson['tier'][] => ['advanced', 'smarter', 'basics']),
 ];
 const LESSON_XP = 50;
 /** XP from games: an online game, and on top for a win or a draw; a local game of 10+ moves. */
@@ -1256,7 +1266,7 @@ function goalMet(g: Goal): boolean {
   return progress[g.key] >= g.need;
 }
 
-/** 0 Sprout, 1 Spud, 2 Hot Potato. */
+/** 0 Sprout, 1 Spud, 2 Hot Potato … 7 Cosmic Tater. */
 function rank(): number {
   let r = 0;
   for (const goals of RANK_GOALS) {
