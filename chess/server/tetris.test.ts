@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ATTACK_SLACK,
   BOARD_MIN_GAP_MS,
+  MIN_DUEL_MS,
+  SCORE_PER_LINE,
+  SCORE_SLACK,
   MIN_RACE_MS,
   COUNTDOWN_MS,
   FORFEIT_MS,
@@ -43,6 +46,25 @@ function setup(mode: TetrisMode = 'battle', lobby = new TetrisLobby()) {
   send(b, { type: 't-join', id });
   const play = () => vi.advanceTimersByTime(COUNTDOWN_MS)
   return { lobby, a, b, id, token, send, play };
+}
+
+/** a room for 2–4 (v: 2): the first player creates it, the others join; nobody has started it yet */
+function room(n: number, mode: TetrisMode = 'battle', mods?: string[], lobby = new TetrisLobby()) {
+  const conns = Array.from({ length: n }, () => new FakeConn());
+  const send = (conn: FakeConn, msg: TetrisClientMessage) => lobby.handle(conn, msg);
+  send(conns[0], { type: 't-create', mode, v: 2, mods });
+  const { id } = conns[0].last('t-room');
+  for (const c of conns.slice(1)) send(c, { type: 't-join', id });
+  const begin = () => {
+    send(conns[0], { type: 't-begin' });
+    vi.advanceTimersByTime(COUNTDOWN_MS);
+  };
+  /** a board report from conn after the rate limit */
+  const report = (conn: FakeConn, lines: number, score: number) => {
+    vi.advanceTimersByTime(BOARD_MIN_GAP_MS);
+    send(conn, { type: 't-board', b: EMPTY, lines, score });
+  };
+  return { lobby, conns, id, send, begin, report };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -122,8 +144,8 @@ describe('Tetris 1v1 rooms', () => {
     const { a, b, send, play } = setup();
     play();
     send(b, { type: 't-dead' });
-    expect(a.last('t-over')).toEqual({ type: 't-over', winner: 0, reason: 'topout' });
-    expect(b.last('t-over')).toEqual({ type: 't-over', winner: 0, reason: 'topout' });
+    expect(a.last('t-over')).toEqual({ type: 't-over', winner: 0, reason: 'topout', standings: [0, 1], scores: [0, 0] });
+    expect(b.last('t-over')).toMatchObject({ winner: 0, reason: 'topout' });
     send(a, { type: 't-dead' }); // already over
     expect(a.all('t-over')).toHaveLength(1);
   });
@@ -226,5 +248,151 @@ describe('Tetris 1v1 rooms', () => {
     lone.handle(c, { type: 't-create', mode: 'race' });
     lone.handle(c, { type: 't-leave' });
     expect(lone.rooms.size).toBe(0); // nobody ever joined: gone at once
+  });
+});
+
+describe('Tetris rooms for 2–4', () => {
+  it('seats up to four, refuses a fifth, and waits for the host', () => {
+    const { lobby, conns, id } = room(4);
+    expect(conns[3].last('t-room')).toMatchObject({ seat: 3, maxSeats: 4, autoStart: false, host: 0, phase: 'waiting' });
+    expect(conns[0].last('t-presence').names).toEqual(['Guest 1', 'Guest 2', 'Guest 3', 'Guest 4']);
+    expect(conns[0].has('t-start')).toBe(false); // full, but only the host starts it
+    const e = new FakeConn();
+    lobby.handle(e, { type: 't-join', id });
+    expect(e.last('t-error')).toMatchObject({ fatal: true, message: 'This room is full (4 players)' });
+  });
+
+  it('only the host starts, and only with someone to play', () => {
+    const lobby = new TetrisLobby();
+    const a = new FakeConn();
+    lobby.handle(a, { type: 't-create', mode: 'race', v: 2 });
+    lobby.handle(a, { type: 't-begin' });
+    expect(a.last('t-error').message).toBe('Wait for someone to join');
+    const b = new FakeConn();
+    lobby.handle(b, { type: 't-join', id: a.last('t-room').id });
+    lobby.handle(b, { type: 't-begin' });
+    expect(b.last('t-error').message).toBe('Only the host can start');
+    lobby.handle(b, { type: 't-rematch' });
+    expect(b.last('t-error').message).toBe('The host starts the next round');
+    lobby.handle(a, { type: 't-begin' });
+    expect(b.last('t-start')).toMatchObject({ round: 1, players: [0, 1] });
+  });
+
+  it('hands the host on when the host leaves', () => {
+    const { conns, send } = room(3);
+    send(conns[0], { type: 't-leave' });
+    expect(conns[1].last('t-presence')).toMatchObject({ host: 1, names: [null, 'Guest 2', 'Guest 3', null] });
+    send(conns[1], { type: 't-begin' });
+    expect(conns[2].last('t-start').players).toEqual([1, 2]);
+  });
+
+  it('plays a four-player battle to the last one standing', () => {
+    const { conns, send, begin } = room(4);
+    begin();
+    send(conns[2], { type: 't-dead' });
+    expect(conns[0].last('t-out')).toMatchObject({ seat: 2, reason: 'topout', place: 4 });
+    expect(conns[0].has('t-over')).toBe(false);
+    send(conns[0], { type: 't-leave' });
+    expect(conns[1].last('t-out')).toMatchObject({ seat: 0, reason: 'left', place: 3 });
+    send(conns[3], { type: 't-dead' });
+    expect(conns[1].last('t-over')).toMatchObject({ winner: 1, reason: 'topout', standings: [1, 3, 0, 2] });
+    // the host left: the next round is the new host's (seat 1) to start, with the three still here
+    send(conns[1], { type: 't-begin' });
+    expect(conns[3].last('t-start')).toMatchObject({ round: 2, players: [1, 2, 3] });
+  });
+
+  it('sends garbage only to players still in', () => {
+    const { conns, send, begin } = room(3);
+    begin();
+    send(conns[1], { type: 't-dead' });
+    for (let i = 0; i < 3; i++) send(conns[0], { type: 't-attack', n: 4 });
+    expect(conns[1].has('t-garbage')).toBe(false);
+    expect(conns[0].has('t-garbage')).toBe(false);
+    expect(conns[2].all('t-garbage')).toHaveLength(3);
+  });
+
+  it('relays each board to everyone else, with whose it is', () => {
+    const { conns, begin, report } = room(3);
+    begin();
+    report(conns[1], 2, 300);
+    expect(conns[0].last('t-opp')).toMatchObject({ seat: 1, lines: 2 });
+    expect(conns[2].last('t-opp')).toMatchObject({ seat: 1 });
+    expect(conns[1].has('t-opp')).toBe(false);
+  });
+
+  it('ends a three-player race at 40 lines', () => {
+    const { conns, send, begin } = room(3, 'race');
+    begin();
+    vi.advanceTimersByTime(MIN_RACE_MS);
+    send(conns[1], { type: 't-lines', n: 30 });
+    send(conns[2], { type: 't-lines', n: 40 });
+    expect(conns[0].last('t-over')).toMatchObject({ winner: 2, reason: 'race', standings: [2, 1, 0] });
+  });
+
+  it('lets someone who joins during a round play the next one', () => {
+    const { lobby, conns, id, begin } = room(2);
+    begin();
+    const late = new FakeConn();
+    lobby.handle(late, { type: 't-join', id });
+    expect(late.last('t-room')).toMatchObject({ seat: 2, phase: 'playing', inRound: [true, true, false, false] });
+    lobby.handle(conns[1], { type: 't-dead' });
+    lobby.handle(conns[0], { type: 't-begin' });
+    expect(late.last('t-start').players).toEqual([0, 1, 2]);
+  });
+});
+
+describe('Infinite duel', () => {
+  it('lets the first one out still win, if nobody passes their score', () => {
+    const { conns, send, begin, report } = room(2, 'duel');
+    begin();
+    report(conns[0], 10, 5000);
+    send(conns[0], { type: 't-dead', score: 5000 });
+    expect(conns[1].last('t-out')).toMatchObject({ seat: 0, score: 5000, place: null });
+    expect(conns[1].has('t-over')).toBe(false); // still playing: 5000 to beat
+    report(conns[1], 4, 3000);
+    send(conns[1], { type: 't-dead', score: 3000 });
+    expect(conns[0].last('t-over')).toMatchObject({ winner: 0, reason: 'score', standings: [0, 1], scores: [5000, 3000, 0, 0] });
+  });
+
+  it('ends as soon as the last player passes every finished score', () => {
+    const { conns, send, begin, report } = room(3, 'duel');
+    begin();
+    vi.advanceTimersByTime(MIN_DUEL_MS);
+    report(conns[0], 10, 4000);
+    send(conns[0], { type: 't-dead', score: 4000 });
+    send(conns[1], { type: 't-dead', score: 0 });
+    report(conns[2], 10, 4000); // a tie isn't enough
+    expect(conns[2].has('t-over')).toBe(false);
+    report(conns[2], 10, 4100);
+    expect(conns[0].last('t-over')).toMatchObject({ winner: 2, reason: 'score', standings: [2, 0, 1] });
+  });
+
+  it('gives a tie to whoever lasted longer', () => {
+    const { conns, send, begin, report } = room(2, 'duel');
+    begin();
+    report(conns[1], 5, 2000);
+    report(conns[0], 5, 2000);
+    send(conns[1], { type: 't-dead', score: 2000 });
+    send(conns[0], { type: 't-dead', score: 2000 });
+    expect(conns[0].last('t-over')).toMatchObject({ winner: 0, standings: [0, 1] });
+  });
+
+  it('ignores a score no cleared lines could earn, and one that goes down', () => {
+    const { conns, send, begin, report } = room(2, 'duel');
+    begin();
+    report(conns[0], 1, SCORE_PER_LINE + SCORE_SLACK + 1); // too much for one line
+    report(conns[0], 1, 900);
+    report(conns[0], 1, 100); // lower than before: kept at 900
+    send(conns[0], { type: 't-dead', score: 99_999_999 });
+    expect(conns[1].last('t-out').score).toBe(900);
+    send(conns[1], { type: 't-attack', n: 2 });
+    expect(conns[1].last('t-error').message).toBe('No attacks in a duel');
+  });
+
+  it('keeps the room’s modifiers, known ones only and only in casual duel rooms', () => {
+    const { conns } = room(2, 'duel', ['QL', 'bogus', 'FS', 'QL']);
+    expect(conns[1].last('t-room').mods).toEqual(['QL', 'FS']);
+    const battle = room(2, 'battle', ['QL']);
+    expect(battle.conns[0].last('t-room').mods).toEqual([]);
   });
 });

@@ -119,6 +119,25 @@ describe('rated Tetris', () => {
     lobby.dispose();
   });
 
+  it('rates an Infinite duel on score in its own pool, with no modifiers', async () => {
+    const store = memoryArcadeStore();
+    const lobby = new TetrisLobby(SECRET, store);
+    const a = new Conn<M>();
+    const b = new Conn<M>();
+    lobby.handle(a, { type: 't-queue', mode: 'duel', ticket: ticket('ua', 'Ann') });
+    lobby.handle(b, { type: 't-queue', mode: 'duel', ticket: ticket('ub', 'Bob') });
+    await settle();
+    expect(a.last('t-room')).toMatchObject({ rated: true, mode: 'duel', maxSeats: 2, autoStart: true, mods: [] });
+    vi.advanceTimersByTime(COUNTDOWN_MS + 50);
+    lobby.handle(a, { type: 't-board', b: '0'.repeat(200), lines: 8, score: 4000 });
+    lobby.handle(a, { type: 't-dead', score: 4000 }); // out first, but with the higher score
+    lobby.handle(b, { type: 't-dead', score: 0 });
+    await [...lobby.rooms.values()][0].ratingDone;
+    expect(b.last('t-over')).toMatchObject({ winner: 0, reason: 'score' });
+    expect(store.history.get('ua')?.[0]).toMatchObject({ pool: 'tetris-duel', result: 'win' });
+    lobby.dispose();
+  });
+
   it('a match that ends before the countdown is over is not rated', async () => {
     const store = memoryArcadeStore();
     const lobby = new TetrisLobby(SECRET, store);
