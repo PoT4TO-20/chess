@@ -30,8 +30,8 @@ import {
 } from './ratings';
 import type { Identity } from './tickets';
 
-export type Pool = 'tetris-battle' | 'tetris-race' | 'minesweeper';
-export const POOLS: Pool[] = ['tetris-battle', 'tetris-race', 'minesweeper'];
+export type Pool = 'tetris-battle' | 'tetris-race' | 'tetris-duel' | 'minesweeper';
+export const POOLS: Pool[] = ['tetris-battle', 'tetris-race', 'tetris-duel', 'minesweeper'];
 export { leagueId, shown, changeShown, type ShownRating, type RatingChangeShown };
 
 export interface ArcadeHistoryEntry {
