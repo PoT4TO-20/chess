@@ -24,6 +24,12 @@
 //  each round with t-begin; a casual duel room can also have Infinite's
 //  modifiers, which every player then plays with. Older clients' rooms (no v)
 //  are 1v1: they start when both seats are filled, and a rematch needs both.
+//  Rooms created with v: 3 are the lobby kind: they have a name and a size (2–4
+//  players), the host starts once everyone else is ready (t-ready), the host can
+//  change the mode, modifiers, size, name and privacy between rounds
+//  (t-settings), the players chat (t-chat, filtered by chat-filter.ts) and
+//  anyone can watch (t-watch: every board, no playing; t-sit takes a free seat).
+//  They are all listed, private ones without their code and full ones too.
 //  Rated matches are 1v1, made by matchmaking (t-queue, see matchmaking.ts),
 //  and change both players' ratings (arcade-ratings.ts) once the match has
 //  really started.
@@ -43,6 +49,7 @@ import {
   ratingOf,
   shown,
 } from './arcade-ratings';
+import { cleanText } from './chat-filter';
 import { MatchQueue, type QueueEntry, cleanSkin } from './matchmaking';
 import { type Identity, verifyTicket } from './tickets';
 
@@ -57,13 +64,33 @@ export const MOD_CODES = ['NH', 'NG', 'IN', 'GB', 'NN', 'QL', 'FS', 'CW'] as con
 export const ROOM_SEATS = 4;
 
 export type TetrisClientMessage =
-  /** v: 2 makes a room for 2–4 players that the host starts; mods: a duel room's modifiers */
-  | { type: 't-create'; mode: TetrisMode; ticket?: string; skin?: string; v?: number; mods?: string[]; public?: boolean }
+  /** v: 2 makes a room for 2–4 players that the host starts (v: 3 the lobby kind, with a
+   *  name and a size); mods: a duel room's modifiers */
+  | {
+      type: 't-create';
+      mode: TetrisMode;
+      ticket?: string;
+      skin?: string;
+      v?: number;
+      mods?: string[];
+      public?: boolean;
+      name?: string;
+      size?: number;
+    }
   /** id: a room's code (any case) or an old link's id */
   | { type: 't-join'; id: string; token?: string; ticket?: string; skin?: string }
   /** get the public rooms (t-rooms), and updates until t-unbrowse or entering a room */
   | { type: 't-browse' }
   | { type: 't-unbrowse' }
+  /** watch a lobby room (id: its code) */
+  | { type: 't-watch'; id: string; ticket?: string }
+  /** a watcher takes a free seat (they play from the next round) */
+  | { type: 't-sit' }
+  /** lobby rooms: ready for the next round, or not */
+  | { type: 't-ready'; on: boolean }
+  /** lobby rooms: the host changes the room between rounds (anything left out stays) */
+  | { type: 't-settings'; mode?: TetrisMode; mods?: string[]; public?: boolean; size?: number; name?: string }
+  | { type: 't-chat'; text: string }
   /** look for a rated opponent (signed-in players only) */
   | { type: 't-queue'; mode: TetrisMode; ticket?: string; mobile?: boolean; skin?: string }
   | { type: 't-unqueue' }
@@ -82,8 +109,10 @@ export type TetrisServerMessage =
   | {
       type: 't-room';
       id: string;
+      /** '' for a watcher */
       token: string;
-      seat: Seat;
+      /** null: watching */
+      seat: Seat | null;
       mode: TetrisMode;
       phase: Phase;
       rated: boolean;
@@ -102,6 +131,15 @@ export type TetrisServerMessage =
       ratings: (ShownRating | null)[];
       /** each seat's skin (null: classic) */
       skins: (string | null)[];
+      /** the lobby kind (v: 3): ready, chat, a name and a size */
+      lobby: boolean;
+      name: string;
+      /** the most players (lobby rooms: 2–4; otherwise maxSeats) */
+      size: number;
+      ready: boolean[];
+      watchers: number;
+      /** the latest chat, oldest first */
+      chat: ChatLine[];
     }
   | {
       type: 't-presence';
@@ -111,7 +149,12 @@ export type TetrisServerMessage =
       /** each seat's skin (null: classic) */
       skins: (string | null)[];
       host: Seat | null;
+      ready: boolean[];
+      watchers: number;
     }
+  /** the host changed the room */
+  | { type: 't-settings'; name: string; mode: TetrisMode; mods: string[]; public: boolean; size: number }
+  | ({ type: 't-chat' } & ChatLine)
   /** still looking for a rated opponent; searching = players looking in this mode */
   | { type: 't-queued'; mode: TetrisMode; searching: number }
   /** a rated match was scored: each seat's change */
@@ -126,17 +169,30 @@ export type TetrisServerMessage =
   /** standings: the round's players, best first; scores: each seat's score */
   | { type: 't-over'; winner: Seat; reason: OverReason; standings: Seat[]; scores: number[] }
   | { type: 't-rematch'; by: Seat }
-  /** the public rooms with a free seat: waiting ones first */
+  /** the rooms to show: waiting ones first */
   | { type: 't-rooms'; rooms: RoomListing[] }
   | { type: 't-error'; message: string; fatal?: boolean };
 
-/** a public room, as the room list shows it */
+/** a line of room chat; seat null: a watcher */
+export interface ChatLine {
+  name: string;
+  seat: Seat | null;
+  text: string;
+}
+
+/** a room, as the room list shows it */
 export interface RoomListing {
+  /** '' for a private room (joining it asks for the code) */
   code: string;
   mode: TetrisMode;
   mods: string[];
   players: number;
+  /** the most players */
   maxSeats: number;
+  name: string;
+  private: boolean;
+  full: boolean;
+  watchers: number;
   /** the host's name */
   host: string | null;
   phase: 'waiting' | 'playing';
@@ -172,6 +228,11 @@ const newCode = () => Array.from(randomBytes(CODE_LENGTH), (b) => CODE_ALPHABET[
 /** The room list is sent at most this often while rooms change. */
 export const ROOM_LIST_GAP_MS = 500;
 export const ROOM_LIST_MAX = 50;
+/** room chat: the longest line, the gap between one player's lines, the lines kept for newcomers */
+export const CHAT_MAX = 120;
+export const CHAT_GAP_MS = 900;
+export const CHAT_KEEP = 30;
+export const ROOM_NAME_MAX = 24;
 const int = (v: unknown, lo: number, hi: number) =>
   typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
 /** the known modifier codes in a list, each once, in the game's order */
@@ -211,9 +272,19 @@ export class TetrisRoom {
   /** a 1v1 that starts when both seats are filled, with a rematch both ask for */
   readonly autoStart: boolean;
   /** the modifiers everyone plays with (casual duel rooms only) */
-  readonly mods: string[];
-  /** listed for everyone browsing (casual rooms only) */
-  readonly isPublic: boolean;
+  mods: string[];
+  /** listed for everyone browsing, with its code (casual rooms only) */
+  isPublic: boolean;
+  /** the lobby kind (v: 3): a name, a size, ready, settings, chat and watchers */
+  readonly lobby: boolean;
+  name: string;
+  /** the most players (lobby rooms: 2–4) */
+  size: number;
+  ready: boolean[];
+  /** watchers' connections and names */
+  readonly watchers = new Map<TetrisConn, string>();
+  chat: ChatLine[] = [];
+  private lastChatAt = new WeakMap<TetrisConn, number>();
   /** called when what the room list shows may have changed (set by the lobby) */
   onChange: (() => void) | null = null;
   seats: (SeatInfo | null)[];
@@ -245,20 +316,24 @@ export class TetrisRoom {
 
   constructor(
     readonly id: string,
-    readonly mode: TetrisMode,
+    public mode: TetrisMode,
     readonly rated = false,
     private store: ArcadeStore | null = null,
     /** rated matches: phones' league */
     readonly mobile = false,
     /** rooms: 2–4 players, the host starts (casual only); mods: a duel room's modifiers */
-    options: { rooms?: boolean; mods?: unknown; public?: boolean } = {},
+    options: { rooms?: boolean; mods?: unknown; public?: boolean; lobby?: boolean; name?: unknown; size?: unknown } = {},
   ) {
-    const rooms = !rated && options.rooms === true;
+    const rooms = !rated && (options.rooms === true || options.lobby === true);
     this.maxSeats = rooms ? ROOM_SEATS : 2;
     this.autoStart = !rooms;
     this.mods = rooms && mode === 'duel' ? cleanMods(options.mods) : [];
     this.isPublic = rooms && options.public === true;
+    this.lobby = rooms && options.lobby === true;
+    this.name = this.lobby ? cleanText(options.name, ROOM_NAME_MAX) : '';
+    this.size = this.lobby ? (int(options.size, 2, ROOM_SEATS) ?? ROOM_SEATS) : this.maxSeats;
     this.seats = this.fresh(null);
+    this.ready = this.fresh(false);
     this.rematch = this.fresh(false);
     this.lastBoardAt = this.fresh(0);
     this.linesSeen = this.fresh(0);
@@ -286,13 +361,33 @@ export class TetrisRoom {
   /** Take a free seat; returns its token, or null if the room is full. */
   addSeat(name: string, who: Identity | null = null, rating: ShownRating | null = null): { seat: Seat; token: string } | null {
     const free = this.seats.findIndex((s) => !s);
-    if (free < 0) return null;
+    if (free < 0 || this.players() >= this.size) return null;
     const seat = free as Seat;
     const token = newId(12);
     // a room's guests are told apart by their seat: Guest 1, Guest 2…
     if (!this.autoStart && !who && name === 'Guest') name = `Guest ${seat + 1}`;
     this.seats[seat] = { token, name, conns: new Set(), who, rating, skin: null };
+    this.ready[seat] = false;
+    if (this.lobby && !this.name) this.name = cleanText(`${name}’s room`, ROOM_NAME_MAX);
     return { seat, token };
+  }
+
+  /** seats taken */
+  players(): number {
+    return this.seats.filter(Boolean).length;
+  }
+
+  isWatching(conn: TetrisConn): boolean {
+    return this.watchers.has(conn);
+  }
+
+  /** Watch the room (lobby rooms): every board and message, no playing. */
+  watch(conn: TetrisConn, name: string): void {
+    this.watchers.set(conn, name);
+    this.lastActivity = Date.now();
+    conn.send(this.roomMessage(null, ''));
+    this.broadcastPresence();
+    this.changed();
   }
 
   seatOf(conn: TetrisConn): Seat | null {
@@ -323,10 +418,21 @@ export class TetrisRoom {
     const timer = this.forfeitTimers[seat];
     if (timer) clearTimeout(timer);
     this.forfeitTimers[seat] = null;
-    conn.send({
+    conn.send(this.roomMessage(seat, info.token));
+    if (wasAway) {
+      this.broadcastPresence();
+      this.changed();
+    }
+    // a 1v1's seats taken for the first time: start the first round
+    if (this.autoStart && this.phase === 'waiting' && this.seats.every(Boolean)) this.start();
+  }
+
+  /** the t-room message for a seat (null: a watcher) */
+  private roomMessage(seat: Seat | null, token: string): TetrisServerMessage {
+    return {
       type: 't-room',
       id: this.id,
-      token: info.token,
+      token,
       seat,
       mode: this.mode,
       phase: this.phase,
@@ -341,16 +447,22 @@ export class TetrisRoom {
       connected: this.connected(),
       ratings: this.ratings(),
       skins: this.skins(),
-    });
-    if (wasAway) {
-      this.broadcastPresence();
-      this.changed();
-    }
-    // a 1v1's seats taken for the first time: start the first round
-    if (this.autoStart && this.phase === 'waiting' && this.seats.every(Boolean)) this.start();
+      lobby: this.lobby,
+      name: this.name,
+      size: this.size,
+      ready: this.ready.slice(),
+      watchers: this.watchers.size,
+      chat: this.chat.slice(),
+    };
   }
 
   detach(conn: TetrisConn): void {
+    if (this.watchers.delete(conn)) {
+      this.lastActivity = Date.now();
+      this.broadcastPresence();
+      this.changed();
+      return;
+    }
     const seat = this.seatOf(conn);
     if (seat === null) return;
     const info = this.seats[seat]!;
@@ -362,27 +474,33 @@ export class TetrisRoom {
     if (this.active && this.inRound[seat] && this.alive[seat]) this.forfeitClock(seat);
   }
 
+  /** someone playing or watching is connected */
   hasConnections(): boolean {
-    return this.seats.some((s) => s && s.conns.size > 0);
+    return this.watchers.size > 0 || this.seats.some((s) => s && s.conns.size > 0);
   }
 
   /** the room as the public list shows it */
   listing(): RoomListing {
     const host = this.host();
     return {
-      code: this.id,
+      code: this.isPublic ? this.id : '',
       mode: this.mode,
       mods: this.mods,
-      players: this.seats.filter(Boolean).length,
-      maxSeats: this.maxSeats,
+      players: this.players(),
+      maxSeats: this.size,
+      name: this.name,
+      private: !this.isPublic,
+      full: this.players() >= this.size,
+      watchers: this.watchers.size,
       host: host === null ? null : (this.seats[host]?.name ?? null),
       phase: this.phase === 'waiting' || this.phase === 'over' ? 'waiting' : 'playing',
     };
   }
 
-  /** listed: public, someone here and a seat free */
+  /** listed: someone here, and a lobby room (private and full ones too) or a public one with a seat free */
   listed(): boolean {
-    return this.isPublic && this.hasConnections() && this.seats.some((s) => !s);
+    if (!this.hasConnections()) return false;
+    return this.lobby || (this.isPublic && this.players() < this.size);
   }
 
   private changed(): void {
@@ -438,6 +556,7 @@ export class TetrisRoom {
       pending: int(msg.pending, 0, 999) ?? 0,
     };
     for (const other of this.all()) if (other !== seat) this.sendTo(other, update);
+    for (const conn of this.watchers.keys()) conn.send(update);
     if (this.mode === 'duel') this.check(now);
     return null;
   }
@@ -496,7 +615,61 @@ export class TetrisRoom {
     if (this.active) return 'A round is already on';
     if (seat !== this.host()) return 'Only the host can start';
     if (this.connected().filter(Boolean).length < 2) return 'Wait for someone to join';
+    if (this.lobby && this.all().some((s) => s !== seat && this.seats[s]?.conns.size && !this.ready[s])) {
+      return 'Wait until everyone is ready';
+    }
     this.start();
+    return null;
+  }
+
+  /** Lobby rooms: ready for the next round, or not. */
+  setReady(seat: Seat, on: unknown): string | null {
+    if (!this.lobby) return 'This room has no ready';
+    if (this.active) return null;
+    this.ready[seat] = on === true;
+    this.broadcastPresence();
+    return null;
+  }
+
+  /** Lobby rooms: the host changes the room between rounds. Everyone is unready again. */
+  settings(seat: Seat, msg: Extract<TetrisClientMessage, { type: 't-settings' }>): string | null {
+    if (!this.lobby) return 'This room can’t be changed';
+    if (seat !== this.host()) return 'Only the host can change the room';
+    if (this.active) return 'Wait for the round to end';
+    if (msg.mode !== undefined) {
+      if (!MODES.includes(msg.mode)) return 'Unknown mode';
+      this.mode = msg.mode;
+    }
+    if (msg.size !== undefined) {
+      const size = int(msg.size, 2, ROOM_SEATS);
+      if (size === null) return 'Rooms are for 2 to 4 players';
+      if (size < this.players()) return 'More players are here already';
+      this.size = size;
+    }
+    if (msg.name !== undefined) this.name = cleanText(msg.name, ROOM_NAME_MAX) || this.name;
+    if (msg.public !== undefined) this.isPublic = msg.public === true;
+    this.mods = this.mode === 'duel' ? (msg.mods !== undefined ? cleanMods(msg.mods) : this.mods) : [];
+    this.ready = this.fresh(false);
+    this.broadcast({ type: 't-settings', name: this.name, mode: this.mode, mods: this.mods, public: this.isPublic, size: this.size });
+    this.broadcastPresence();
+    this.changed();
+    return null;
+  }
+
+  /** Lobby rooms: a line of chat from a player or a watcher (filtered, and not too often). */
+  say(conn: TetrisConn, text: unknown, now = Date.now()): string | null {
+    if (!this.lobby) return 'This room has no chat';
+    const seat = this.seatOf(conn);
+    const name = seat !== null ? this.seats[seat]!.name : this.watchers.get(conn);
+    if (name === undefined) return null;
+    const line = cleanText(text, CHAT_MAX);
+    if (!line) return null;
+    if (now - (this.lastChatAt.get(conn) ?? -Infinity) < CHAT_GAP_MS) return 'Slow down a little';
+    this.lastChatAt.set(conn, now);
+    const said: ChatLine = { name, seat, text: line };
+    this.chat.push(said);
+    if (this.chat.length > CHAT_KEEP) this.chat.splice(0, this.chat.length - CHAT_KEEP);
+    this.broadcast({ type: 't-chat', ...said });
     return null;
   }
 
@@ -529,6 +702,7 @@ export class TetrisRoom {
 
   private start(): void {
     this.round += 1;
+    this.ready = this.fresh(false);
     this.seed = Math.floor(Math.random() * 0x7fffffff);
     this.phase = 'countdown';
     this.winner = null;
@@ -654,6 +828,7 @@ export class TetrisRoom {
     if (!this.seats[seat]) return;
     this.seats[seat] = null;
     this.rematch[seat] = false;
+    this.ready[seat] = false;
     this.broadcastPresence();
     this.changed();
   }
@@ -685,8 +860,10 @@ export class TetrisRoom {
     for (const conn of this.seats[seat]?.conns ?? []) conn.send(msg);
   }
 
+  /** to every player and watcher */
   private broadcast(msg: TetrisServerMessage): void {
     for (const seat of this.all()) this.sendTo(seat, msg);
+    for (const conn of this.watchers.keys()) conn.send(msg);
   }
 
   private broadcastPresence(): void {
@@ -697,6 +874,8 @@ export class TetrisRoom {
       ratings: this.ratings(),
       skins: this.skins(),
       host: this.host(),
+      ready: this.ready.slice(),
+      watchers: this.watchers.size,
     });
   }
 }
@@ -795,13 +974,21 @@ export class TetrisLobby {
       case 't-create': {
         if (!MODES.includes(msg.mode)) return conn.send({ type: 't-error', message: 'Unknown mode' });
         // rooms for 2–4 get a code to type; old clients' 1v1s keep a link id
-        const v2 = msg.v === 2;
-        const make = v2 ? newCode : () => newId(6);
+        const lobby = msg.v === 3;
+        const rooms = msg.v === 2 || lobby;
+        const make = rooms ? newCode : () => newId(6);
         let id = make();
         while (this.rooms.has(id)) id = make();
-        const room = new TetrisRoom(id, msg.mode, false, null, false, { rooms: v2, mods: msg.mods, public: msg.public === true });
+        const room = new TetrisRoom(id, msg.mode, false, null, false, {
+          rooms,
+          lobby,
+          mods: msg.mods,
+          public: msg.public === true,
+          name: msg.name,
+          size: msg.size,
+        });
         this.rooms.set(id, room);
-        if (room.isPublic) room.onChange = () => this.roomsChanged();
+        if (rooms) room.onChange = () => this.roomsChanged();
         const { seat } = room.addSeat(this.nameFrom(msg.ticket))!;
         this.enter(conn, room, seat);
         return;
@@ -815,7 +1002,7 @@ export class TetrisLobby {
         if (seat === null) {
           const taken = room.addSeat(this.nameFrom(msg.ticket));
           if (!taken) {
-            const message = room.maxSeats === 2 ? 'This match already has two players' : `This room is full (${room.maxSeats} players)`;
+            const message = room.maxSeats === 2 ? 'This match already has two players' : `This room is full (${room.size} players)`;
             return conn.send({ type: 't-error', message, fatal: true });
           }
           seat = taken.seat;
@@ -830,9 +1017,37 @@ export class TetrisLobby {
       case 't-unbrowse':
         this.browsers.delete(conn);
         return;
+      case 't-watch': {
+        const id = typeof msg.id === 'string' ? msg.id.trim().toUpperCase() : '';
+        const room = this.rooms.get(id);
+        if (!room) return conn.send({ type: 't-error', message: 'Room not found', fatal: true });
+        if (!room.lobby) return conn.send({ type: 't-error', message: 'This room can’t be watched', fatal: true });
+        this.leaveAll(conn);
+        this.where.set(conn, room);
+        const who = this.who(msg.ticket);
+        room.watch(conn, who?.name ?? 'Watcher');
+        return;
+      }
     }
 
     const room = this.where.get(conn);
+    if (room?.isWatching(conn)) {
+      // watchers chat, take a seat or go
+      room.lastActivity = Date.now();
+      if (msg.type === 't-chat') {
+        const error = room.say(conn, msg.text);
+        if (error) conn.send({ type: 't-error', message: error });
+      } else if (msg.type === 't-sit') {
+        const name = room.watchers.get(conn)!;
+        const taken = room.addSeat(name === 'Watcher' ? 'Guest' : name);
+        if (!taken) return conn.send({ type: 't-error', message: 'No free seat' });
+        this.enter(conn, room, taken.seat);
+      } else if (msg.type === 't-leave') {
+        this.disconnect(conn);
+        if (!room.hasConnections() && room.phase === 'waiting') this.remove(room);
+      }
+      return;
+    }
     const seat = room?.seatOf(conn) ?? null;
     if (!room || seat === null) return conn.send({ type: 't-error', message: 'Join a match first' });
     room.lastActivity = Date.now();
@@ -857,6 +1072,17 @@ export class TetrisLobby {
       case 't-rematch':
         error = room.askRematch(seat);
         break;
+      case 't-ready':
+        error = room.setReady(seat, msg.on);
+        break;
+      case 't-settings':
+        error = room.settings(seat, msg);
+        break;
+      case 't-chat':
+        error = room.say(conn, msg.text);
+        break;
+      case 't-sit':
+        break; // already seated
       case 't-leave':
         room.leave(seat);
         this.disconnect(conn);
@@ -887,7 +1113,7 @@ export class TetrisLobby {
     this.listTimer = null;
   }
 
-  /** the public rooms with a free seat and someone in them: waiting ones first, then the newest */
+  /** the listed rooms (see TetrisRoom.listed): waiting ones first, then the newest */
   publicRooms(): RoomListing[] {
     const listed = [...this.rooms.values()].filter((r) => r.listed()).reverse();
     const waiting = listed.filter((r) => r.phase === 'waiting' || r.phase === 'over');
@@ -915,14 +1141,19 @@ export class TetrisLobby {
   private remove(room: TetrisRoom): void {
     room.dispose();
     this.rooms.delete(room.id);
-    if (room.isPublic) this.roomsChanged();
+    if (room.onChange) this.roomsChanged();
+  }
+
+  /** out of the room list, any search and any room (or watching) */
+  private leaveAll(conn: TetrisConn): void {
+    this.browsers.delete(conn);
+    this.stopSearching(conn);
+    this.where.get(conn)?.detach(conn);
+    this.where.delete(conn);
   }
 
   private enter(conn: TetrisConn, room: TetrisRoom, seat: Seat): void {
-    this.browsers.delete(conn);
-    this.stopSearching(conn);
-    this.where.get(conn)?.detach(conn); // leave any previous room
-    this.where.delete(conn);
+    this.leaveAll(conn);
     this.where.set(conn, room);
     room.setSkin(seat, this.skinOf.get(conn) ?? null);
     room.attach(conn, seat);
