@@ -7,6 +7,8 @@ import {
   SCORE_SLACK,
   MIN_RACE_MS,
   COUNTDOWN_MS,
+  CODE_ALPHABET,
+  ROOM_LIST_GAP_MS,
   FORFEIT_MS,
   TETRIS_IDLE_MS,
   type TetrisClientMessage,
@@ -394,5 +396,107 @@ describe('Infinite duel', () => {
     expect(conns[1].last('t-room').mods).toEqual(['QL', 'FS']);
     const battle = room(2, 'battle', ['QL']);
     expect(battle.conns[0].last('t-room').mods).toEqual([]);
+  });
+});
+
+describe('Room codes and public rooms', () => {
+  const codeRe = new RegExp(`^[${CODE_ALPHABET}]{5}$`);
+
+  it('gives rooms for 2–4 a short code, each one different', () => {
+    const lobby = new TetrisLobby();
+    const codes = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const c = new FakeConn();
+      lobby.handle(c, { type: 't-create', mode: 'battle', v: 2 });
+      const { id } = c.last('t-room');
+      expect(id).toMatch(codeRe);
+      codes.add(id);
+    }
+    expect(codes.size).toBe(40);
+    // old clients' 1v1 rooms keep their link ids
+    const old = new FakeConn();
+    lobby.handle(old, { type: 't-create', mode: 'battle' });
+    expect(old.last('t-room').id).not.toMatch(codeRe);
+  });
+
+  it('joins with a code typed in lower case, with spaces', () => {
+    const { conns, id, send } = room(1);
+    const b = new FakeConn();
+    send(b, { type: 't-join', id: `  ${id.toLowerCase()} ` });
+    expect(b.last('t-room').id).toBe(id);
+    expect(conns[0].last('t-presence').names).toEqual(['Guest 1', 'Guest 2', null, null]);
+    const c = new FakeConn();
+    send(c, { type: 't-join', id: 'ZZZZZ' });
+    expect(c.last('t-error')).toEqual({ type: 't-error', message: 'Match not found', fatal: true });
+  });
+
+  it('lists public rooms only, and keeps the list up to date', () => {
+    const lobby = new TetrisLobby();
+    const send = (conn: FakeConn, msg: TetrisClientMessage) => lobby.handle(conn, msg);
+    const priv = new FakeConn();
+    send(priv, { type: 't-create', mode: 'battle', v: 2 });
+    const host = new FakeConn();
+    send(host, { type: 't-create', mode: 'duel', v: 2, mods: ['QL'], public: true });
+    const { id, public: isPublic } = host.last('t-room');
+    expect(isPublic).toBe(true);
+    expect(priv.last('t-room').public).toBe(false);
+
+    const viewer = new FakeConn();
+    send(viewer, { type: 't-browse' });
+    expect(viewer.last('t-rooms').rooms).toEqual([
+      { code: id, mode: 'duel', mods: ['QL'], players: 1, maxSeats: 4, host: 'Guest 1', phase: 'waiting' },
+    ]);
+
+    // someone joins: one update after the gap, however many changes
+    const b = new FakeConn();
+    send(b, { type: 't-join', id });
+    const c = new FakeConn();
+    send(c, { type: 't-join', id });
+    expect(viewer.all('t-rooms')).toHaveLength(1);
+    vi.advanceTimersByTime(ROOM_LIST_GAP_MS);
+    expect(viewer.all('t-rooms')).toHaveLength(2);
+    expect(viewer.last('t-rooms').rooms[0].players).toBe(3);
+
+    // the round starts: still listed (a joiner watches), as playing
+    send(host, { type: 't-begin' });
+    vi.advanceTimersByTime(ROOM_LIST_GAP_MS);
+    expect(viewer.last('t-rooms').rooms[0].phase).toBe('playing');
+
+    // a full room drops off
+    const d = new FakeConn();
+    send(d, { type: 't-join', id });
+    vi.advanceTimersByTime(ROOM_LIST_GAP_MS);
+    expect(viewer.last('t-rooms').rooms).toEqual([]);
+  });
+
+  it('drops a room nobody is in', () => {
+    const lobby = new TetrisLobby();
+    const host = new FakeConn();
+    lobby.handle(host, { type: 't-create', mode: 'race', v: 2, public: true });
+    const viewer = new FakeConn();
+    lobby.handle(viewer, { type: 't-browse' });
+    expect(viewer.last('t-rooms').rooms).toHaveLength(1);
+    lobby.disconnect(host);
+    vi.advanceTimersByTime(ROOM_LIST_GAP_MS);
+    expect(viewer.last('t-rooms').rooms).toEqual([]);
+  });
+
+  it('stops sending the list after entering a room, unbrowsing or disconnecting', () => {
+    const lobby = new TetrisLobby();
+    const send = (conn: FakeConn, msg: TetrisClientMessage) => lobby.handle(conn, msg);
+    const host = new FakeConn();
+    send(host, { type: 't-create', mode: 'battle', v: 2, public: true });
+    const { id } = host.last('t-room');
+    const joiner = new FakeConn();
+    const quitter = new FakeConn();
+    const gone = new FakeConn();
+    for (const c of [joiner, quitter, gone]) send(c, { type: 't-browse' });
+    send(joiner, { type: 't-join', id });
+    send(quitter, { type: 't-unbrowse' });
+    lobby.disconnect(gone);
+    const other = new FakeConn();
+    send(other, { type: 't-create', mode: 'battle', v: 2, public: true });
+    vi.advanceTimersByTime(ROOM_LIST_GAP_MS);
+    for (const c of [joiner, quitter, gone]) expect(c.all('t-rooms')).toHaveLength(1);
   });
 });
