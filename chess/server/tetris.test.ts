@@ -7,6 +7,8 @@ import {
   SCORE_SLACK,
   MIN_RACE_MS,
   COUNTDOWN_MS,
+  CHAT_GAP_MS,
+  CHAT_KEEP,
   CODE_ALPHABET,
   ROOM_LIST_GAP_MS,
   FORFEIT_MS,
@@ -444,7 +446,7 @@ describe('Room codes and public rooms', () => {
     const viewer = new FakeConn();
     send(viewer, { type: 't-browse' });
     expect(viewer.last('t-rooms').rooms).toEqual([
-      { code: id, mode: 'duel', mods: ['QL'], players: 1, maxSeats: 4, host: 'Guest 1', phase: 'waiting' },
+      { code: id, mode: 'duel', mods: ['QL'], players: 1, maxSeats: 4, name: '', private: false, full: false, watchers: 0, host: 'Guest 1', phase: 'waiting' },
     ]);
 
     // someone joins: one update after the gap, however many changes
@@ -500,3 +502,143 @@ describe('Room codes and public rooms', () => {
     for (const c of [joiner, quitter, gone]) expect(c.all('t-rooms')).toHaveLength(1);
   });
 });
+
+/** a lobby room (v: 3): the first player creates it, the others join */
+function lobbyRoom(n: number, opts: { size?: number; public?: boolean; name?: string; mode?: TetrisMode } = {}, lobby = new TetrisLobby()) {
+  const conns = Array.from({ length: n }, () => new FakeConn());
+  const send = (conn: FakeConn, msg: TetrisClientMessage) => lobby.handle(conn, msg);
+  send(conns[0], { type: 't-create', mode: opts.mode ?? 'battle', v: 3, size: opts.size, public: opts.public, name: opts.name });
+  const { id } = conns[0].last('t-room');
+  for (const c of conns.slice(1)) send(c, { type: 't-join', id });
+  return { lobby, conns, id, send };
+}
+
+describe('Lobby rooms (v: 3)', () => {
+  it('has a name and a size, and refuses players past the size', () => {
+    const { conns, id, send } = lobbyRoom(2, { size: 2, name: '  Friday   night ' });
+    expect(conns[0].last('t-room')).toMatchObject({ lobby: true, name: 'Friday night', size: 2, ready: [false, false, false, false] });
+    const c = new FakeConn();
+    send(c, { type: 't-join', id });
+    expect(c.last('t-error')).toEqual({ type: 't-error', message: 'This room is full (2 players)', fatal: true });
+    // no name: the host's
+    const other = lobbyRoom(1);
+    expect(other.conns[0].last('t-room').name).toBe('Guest 1’s room');
+  });
+
+  it('starts only once everyone but the host is ready, and unreadies everyone for the next round', () => {
+    const { lobby, conns, send } = lobbyRoom(3);
+    const [host, b, c] = conns;
+    const lobbyRoomDisconnect = (conn: FakeConn) => lobby.disconnect(conn);
+    send(host, { type: 't-begin' });
+    expect(host.last('t-error').message).toBe('Wait until everyone is ready');
+    send(b, { type: 't-ready', on: true });
+    expect(host.last('t-presence').ready).toEqual([false, true, false, false]);
+    send(host, { type: 't-begin' });
+    expect(host.has('t-start')).toBe(false);
+    send(c, { type: 't-ready', on: true });
+    send(host, { type: 't-begin' });
+    expect(host.last('t-start').players).toEqual([0, 1, 2]);
+    vi.advanceTimersByTime(COUNTDOWN_MS);
+    send(b, { type: 't-dead' });
+    send(c, { type: 't-dead' });
+    expect(host.has('t-over')).toBe(true);
+    send(host, { type: 't-begin' });
+    expect(host.last('t-error').message).toBe('Wait until everyone is ready');
+    // someone away doesn't hold the room up
+    send(b, { type: 't-ready', on: true });
+    lobbyRoomDisconnect(c);
+    send(host, { type: 't-begin' });
+    expect(host.last('t-start').round).toBe(2);
+  });
+
+  it('lets the host change the room between rounds, and nobody else', () => {
+    const { conns, send } = lobbyRoom(3);
+    const [host, b] = conns;
+    send(b, { type: 't-settings', mode: 'race' });
+    expect(b.last('t-error').message).toBe('Only the host can change the room');
+    send(b, { type: 't-ready', on: true });
+    send(host, { type: 't-settings', mode: 'duel', mods: ['QL', 'XX'], size: 3, public: true, name: 'Duels' });
+    expect(b.last('t-settings')).toEqual({ type: 't-settings', name: 'Duels', mode: 'duel', mods: ['QL'], public: true, size: 3 });
+    expect(b.last('t-presence').ready).toEqual([false, false, false, false]);
+    send(host, { type: 't-settings', size: 2 });
+    expect(host.last('t-error').message).toBe('More players are here already');
+    // modifiers only in a duel
+    send(host, { type: 't-settings', mode: 'battle' });
+    expect(b.last('t-settings').mods).toEqual([]);
+  });
+
+  it('relays chat, filtered and not too often, and keeps the latest for newcomers', () => {
+    const { conns, id, send } = lobbyRoom(2);
+    const [host, b] = conns;
+    send(b, { type: 't-chat', text: '  gg   you shit ' });
+    expect(host.last('t-chat')).toEqual({ type: 't-chat', name: 'Guest 2', seat: 1, text: 'gg you s***' });
+    send(b, { type: 't-chat', text: 'again' });
+    expect(b.last('t-error').message).toBe('Slow down a little');
+    send(b, { type: 't-chat', text: 'x'.repeat(300) });
+    for (let i = 0; i < CHAT_KEEP + 5; i++) {
+      vi.advanceTimersByTime(CHAT_GAP_MS);
+      send(host, { type: 't-chat', text: `line ${i}` });
+    }
+    const late = new FakeConn();
+    send(late, { type: 't-join', id });
+    const { chat } = late.last('t-room');
+    expect(chat).toHaveLength(CHAT_KEEP);
+    expect(chat.at(-1)).toEqual({ name: 'Guest 1', seat: 0, text: `line ${CHAT_KEEP + 4}` });
+  });
+
+  it('lists private and full rooms, private ones without their code', () => {
+    const lobby = new TetrisLobby();
+    const priv = lobbyRoom(2, { size: 2, name: 'Secret' }, lobby);
+    const open = lobbyRoom(1, { public: true }, lobby);
+    const viewer = new FakeConn();
+    lobby.handle(viewer, { type: 't-browse' });
+    const rooms = viewer.last('t-rooms').rooms;
+    expect(rooms.map((r) => [r.name, r.code, r.private, r.full, r.players, r.maxSeats])).toEqual([
+      ['Guest 1’s room', open.id, false, false, 1, 4],
+      ['Secret', '', true, true, 2, 2],
+    ]);
+    expect(priv.id).not.toBe('');
+  });
+
+  it('lets anyone watch: every board, no playing, and a seat when one is free', () => {
+    const { conns, id, send } = lobbyRoom(2, { size: 2 });
+    const [host, b] = conns;
+    const w = new FakeConn();
+    send(w, { type: 't-watch', id: id.toLowerCase() });
+    expect(w.last('t-room')).toMatchObject({ seat: null, token: '', names: ['Guest 1', 'Guest 2', null, null] });
+    expect(host.last('t-presence').watchers).toBe(1);
+    send(b, { type: 't-ready', on: true });
+    send(host, { type: 't-begin' });
+    expect(w.last('t-start').players).toEqual([0, 1]);
+    vi.advanceTimersByTime(COUNTDOWN_MS);
+    send(host, { type: 't-board', b: EMPTY, lines: 0 });
+    vi.advanceTimersByTime(BOARD_MIN_GAP_MS);
+    send(b, { type: 't-board', b: EMPTY, lines: 0 });
+    expect(w.all('t-opp').map((m) => m.seat)).toEqual([0, 1]);
+    // a watcher can't play, but can chat
+    send(w, { type: 't-attack', n: 4 });
+    send(w, { type: 't-dead' });
+    expect(host.has('t-out')).toBe(false);
+    send(w, { type: 't-chat', text: 'nice' });
+    expect(host.last('t-chat')).toEqual({ type: 't-chat', name: 'Watcher', seat: null, text: 'nice' });
+    // no seat free yet; then b leaves and the watcher sits down
+    send(w, { type: 't-sit' });
+    expect(w.last('t-error').message).toBe('No free seat');
+    send(b, { type: 't-leave' });
+    send(host, { type: 't-dead' });
+    send(w, { type: 't-sit' });
+    expect(w.last('t-room')).toMatchObject({ seat: 1, names: ['Guest 1', 'Guest 2', null, null] });
+    expect(host.last('t-presence').watchers).toBe(0);
+  });
+
+  it('refuses to watch older rooms and unknown ones', () => {
+    const lobby = new TetrisLobby();
+    const old = room(1, 'battle', undefined, lobby);
+    const w = new FakeConn();
+    lobby.handle(w, { type: 't-watch', id: old.id });
+    expect(w.last('t-error')).toEqual({ type: 't-error', message: 'This room can’t be watched', fatal: true });
+    lobby.handle(w, { type: 't-watch', id: 'ZZZZZ' });
+    expect(w.last('t-error').message).toBe('Room not found');
+  });
+});
+
