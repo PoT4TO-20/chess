@@ -31,7 +31,7 @@ console.log(`Game server: ${serverUrl}`);
 console.log(`Building into: ${outDir}\n`);
 
 await build({ root, build: { outDir, emptyOutDir: true } });
-copyFileSync(join(root, 'site', 'cover.svg'), join(outDir, 'cover.svg'));
+copyFileSync(join(root, 'site', 'cover.webp'), join(outDir, 'cover.webp'));
 
 console.log(`\nDone. In the site repo, check the changes in public/games/chess/, then commit and push.`);
 if (serverUrl.includes('localhost')) {
