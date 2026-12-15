@@ -679,6 +679,19 @@ kbd {
 .menu-choice:focus-visible, .menu-toggle:focus-visible, .menu-colour:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .menu-choice.is-main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .menu-choice.is-main:hover { background: #e5b252; }
+/* Play › Bots */
+.bot-list { display: flex; flex-direction: column; gap: 8px; }
+.menu-choice.bot-choice { padding: 11px 14px; }
+.bot-choice .menu-name { font-size: 16px; }
+.bot-elo { font-size: 13px; font-weight: 600; opacity: 0.75; white-space: nowrap; }
+.bot-choice.is-beaten { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.bot-side { display: flex; align-items: center; gap: 6px; justify-content: center; font-size: 13.5px; color: var(--faint); }
+.bot-side span { margin-right: 4px; }
+.bot-side-btn { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--panel-edge); background: transparent; color: var(--ink); font: 600 13.5px var(--font-ui); cursor: pointer; }
+.bot-side-btn.is-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.bot-side-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bot-credit { margin: 2px 0 0; font-size: 12px; line-height: 1.4; text-align: center; color: var(--faint); }
+.bot-credit a { color: inherit; }
 .menu-name { display: flex; width: 100%; justify-content: space-between; align-items: center; font-size: 18px; font-weight: 700; }
 .menu-about { font-size: 13.5px; opacity: 0.8; }
 .menu-back { width: 100%; height: 42px; margin-top: 2px; }

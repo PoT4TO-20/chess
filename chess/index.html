@@ -153,12 +153,29 @@
           <button type="button" class="menu-choice is-main" data-action="menu-local" data-key="1">
             <span class="menu-name">Pass and play <kbd>1</kbd></span><span class="menu-about">Two players on this device</span>
           </button>
-          <button type="button" class="menu-choice" data-action="menu-go" data-to="online" data-key="2">
-            <span class="menu-name">Online <kbd>2</kbd></span><span class="menu-about">Rated or casual, against a friend with a link</span>
+          <button type="button" class="menu-choice" data-action="menu-bots" data-key="2">
+            <span class="menu-name">🤖 Bots <kbd>2</kbd></span><span class="menu-about">Play the computer, from beginner to master</span>
           </button>
-          <button type="button" class="menu-choice" data-action="lessons" data-key="3">
-            <span class="menu-name">🎓 Lessons <kbd>3</kbd></span><span class="menu-about">Learn the moves and the tricks, step by step</span>
+          <button type="button" class="menu-choice" data-action="menu-go" data-to="online" data-key="3">
+            <span class="menu-name">Online <kbd>3</kbd></span><span class="menu-about">Rated or casual, against a friend with a link</span>
           </button>
+          <button type="button" class="menu-choice" data-action="lessons" data-key="4">
+            <span class="menu-name">🎓 Lessons <kbd>4</kbd></span><span class="menu-about">Learn the moves and the tricks, step by step</span>
+          </button>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen" data-screen="bots" hidden>
+          <p class="menu-crumbs">Play › Bots</p>
+          <h2 class="menu-title">Bots</h2>
+          <div class="bot-side" role="group" aria-label="Your side">
+            <span>You play</span>
+            <button type="button" class="bot-side-btn" data-action="bot-side" data-side="w">White</button>
+            <button type="button" class="bot-side-btn" data-action="bot-side" data-side="random">Random</button>
+            <button type="button" class="bot-side-btn" data-action="bot-side" data-side="b">Black</button>
+          </div>
+          <div id="bot-list" class="bot-list"></div>
+          <p class="menu-note bot-credit">The bots are <a href="https://stockfishchess.org" target="_blank" rel="noopener">Stockfish</a> (GPLv3, <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">source</a>) running in your browser, held back to each bot's strength.</p>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
