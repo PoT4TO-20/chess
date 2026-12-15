@@ -11,6 +11,29 @@
     />
   </head>
   <body>
+    <!-- The top bar (ui/menu.ts): the menus as tabs, also in the middle of a game -->
+    <nav class="topbar" aria-label="Chess">
+      <button type="button" class="tb-brand" data-action="tab" data-tab="home" title="Home"><span class="tb-king" aria-hidden="true">♚</span>CHESS</button>
+      <div class="tb-tabs">
+        <button type="button" class="tb-tab" data-action="tab" data-tab="board">Board</button>
+        <button type="button" class="tb-tab" data-action="tab" data-tab="play">Play</button>
+        <button type="button" class="tb-tab" data-action="tab" data-tab="puzzles">Puzzles</button>
+        <button type="button" class="tb-tab" data-action="tab" data-tab="daily">Daily</button>
+        <button type="button" class="tb-tab" data-action="tab" data-tab="skins">Skins</button>
+        <button type="button" class="tb-tab" data-action="tab" data-tab="settings">Settings</button>
+      </div>
+      <button type="button" class="btn btn--icon tb-sound" data-action="sound" title="Sound on (M)" aria-label="Sound" aria-pressed="true">
+        <svg class="icon-on" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z" />
+          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />
+        </svg>
+        <svg class="icon-off" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z" />
+          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 9.5l5 5m0-5l-5 5" />
+        </svg>
+      </button>
+    </nav>
+
     <main class="layout">
       <!-- â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Board column â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
       <section class="board-column" aria-label="Game">
@@ -78,22 +101,10 @@
         </div>
 
         <div class="controls">
-          <button type="button" class="btn btn--primary" data-action="menu" title="Menu (Esc)">☰ Menu</button>
           <button type="button" class="btn" data-action="undo" title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" class="btn" data-action="flip" title="Flip board (F)">Flip</button>
-          <button type="button" class="btn btn--icon" data-action="sound" title="Sound on (M)" aria-label="Sound" aria-pressed="true">
-            <svg class="icon-on" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z" />
-              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />
-            </svg>
-            <svg class="icon-off" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z" />
-              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 9.5l5 5m0-5l-5 5" />
-            </svg>
-          </button>
         </div>
         <div id="rank-line" class="rank-line"></div>
-        <button type="button" class="btn btn--ghost practice-btn" data-action="puzzles">🧩 Puzzles</button>
 
         <!-- Online play (filled in by ui/online.ts; the lobby is in the menu) -->
         <section class="online" id="online-panel" aria-label="Online play" hidden>
@@ -130,43 +141,37 @@
       </aside>
     </main>
 
-    <!-- The start menu (ui/menu.ts): Home → Play / Board colours / Settings -->
+    <!-- The menus (ui/menu.ts): a full-window layer under the top bar. Home → Play / Puzzles /
+         Daily / Skins / Settings. Piece buttons (.pc-btn) are dressed by ui/menu-art.ts. -->
     <div id="menu" class="menu" hidden>
-      <div class="menu-card" role="dialog" aria-label="Menu">
-        <section class="menu-screen" data-screen="home">
-          <h2 class="menu-title">Chess</h2>
+      <canvas id="menu-fall" aria-hidden="true"></canvas>
+      <div class="menu-stage" role="dialog" aria-label="Menu">
+        <section class="menu-screen pc-screen" data-screen="home">
+          <h2 class="menu-logo">CHESS</h2>
           <div id="menu-rank" class="rank-line"></div>
-          <button type="button" class="menu-choice is-main" data-action="menu-go" data-to="play" data-key="1">
-            <span class="menu-name">Play <kbd>1</kbd></span><span class="menu-about">Bots, pass and play, online or puzzles</span>
-          </button>
-          <button type="button" class="menu-choice" data-action="menu-go" data-to="colours" data-key="2">
-            <span class="menu-name">Board colours <kbd>2</kbd></span><span class="menu-about">Green, brown, blue or grey</span>
-          </button>
-          <button type="button" class="menu-choice" data-action="menu-go" data-to="settings" data-key="3">
-            <span class="menu-name">Settings <kbd>3</kbd></span><span class="menu-about">Sound, highlights, animation<span class="no-touch">, keys</span></span>
-          </button>
-          <button type="button" class="btn btn--ghost menu-back" data-action="menu-close">Back to the board <kbd>Esc</kbd></button>
+          <div class="pc-row">
+          <button type="button" class="pc-btn" data-action="tab" data-tab="skins" data-key="4" data-icon="skins"><span class="name">Skins <kbd>4</kbd></span><span class="about">Boards and piece sets</span></button>
+          <button type="button" class="pc-btn" data-action="puzzles" data-key="2" data-icon="puzzle"><span class="name">Puzzles <kbd>2</kbd></span><span class="about">Over 5,000 positions from real games</span></button>
+          <button type="button" class="pc-btn big" data-action="menu-go" data-to="play" data-key="1" data-icon="play"><span class="name">Play <kbd>1</kbd></span><span class="about">Bots, pass and play, or online</span></button>
+          <button type="button" class="pc-btn" data-action="tab" data-tab="daily" data-key="3" data-icon="daily"><span class="name">Daily <kbd>3</kbd></span><span class="about">Three new puzzles every day</span></button>
+          <button type="button" class="pc-btn" data-action="menu-go" data-to="settings" data-key="5" data-icon="settings"><span class="name">Settings <kbd>5</kbd></span><span class="about">Sound, highlights, effects<span class="no-touch">, keys</span></span></button>
+          </div>
+          <button type="button" class="menu-back" data-action="menu-close">Back to the board <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen" data-screen="play">
+        <section class="menu-screen pc-screen" data-screen="play">
           <p class="menu-crumbs">Chess › Play</p>
           <h2 class="menu-title">Play</h2>
-          <button type="button" class="menu-choice is-main" data-action="menu-local" data-key="1">
-            <span class="menu-name">Pass and play <kbd>1</kbd></span><span class="menu-about">Two players on this device</span>
-          </button>
-          <button type="button" class="menu-choice" data-action="menu-bots" data-key="2">
-            <span class="menu-name">🤖 Bots <kbd>2</kbd></span><span class="menu-about">Play the computer, from beginner to master</span>
-          </button>
-          <button type="button" class="menu-choice" data-action="menu-go" data-to="online" data-key="3">
-            <span class="menu-name">Online <kbd>3</kbd></span><span class="menu-about">Rated or casual, against a friend with a link</span>
-          </button>
-          <button type="button" class="menu-choice" data-action="puzzles" data-key="4">
-            <span class="menu-name">🧩 Puzzles <kbd>4</kbd></span><span class="menu-about">Find the winning move: thousands of puzzles at your level</span>
-          </button>
-          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+          <div class="pc-row">
+          <button type="button" class="pc-btn" data-action="menu-local" data-key="1" data-icon="people"><span class="name">Pass and play <kbd>1</kbd></span><span class="about">Two players on this device</span></button>
+          <button type="button" class="pc-btn big" data-action="menu-bots" data-key="2" data-icon="bot"><span class="name">Bots <kbd>2</kbd></span><span class="about">Play the computer, from beginner to master</span></button>
+          <button type="button" class="pc-btn" data-action="menu-go" data-to="online" data-key="3" data-icon="globe"><span class="name">Online <kbd>3</kbd></span><span class="about">Rated or casual, against a friend with a link</span></button>
+          <button type="button" class="pc-btn" data-action="puzzles" data-key="4" data-icon="puzzle"><span class="name">Puzzles <kbd>4</kbd></span><span class="about">Find the winning move</span></button>
+          </div>
+          <button type="button" class="menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen" data-screen="bots" hidden>
+<section class="menu-screen menu-panel" data-screen="bots" hidden>
           <p class="menu-crumbs">Play › Bots</p>
           <h2 class="menu-title">Bots</h2>
           <div class="bot-side" role="group" aria-label="Your side">
@@ -180,7 +185,7 @@
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen" data-screen="puzzles" hidden>
+<section class="menu-screen menu-panel" data-screen="puzzles" hidden>
           <p class="menu-crumbs">Play › Puzzles</p>
           <h2 class="menu-title">Puzzles</h2>
           <p id="puzzle-info" class="puzzle-info"></p>
@@ -194,19 +199,17 @@
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen" data-screen="online">
+        <section class="menu-screen pc-screen" data-screen="online">
           <p class="menu-crumbs">Play › Online</p>
           <h2 class="menu-title">Online</h2>
-          <button type="button" class="menu-choice is-main" data-action="menu-online" data-rated="1" data-key="1">
-            <span class="menu-name">Rated <kbd>1</kbd></span><span class="menu-about">Counts for your rating. Needs an account on the site</span>
-          </button>
-          <button type="button" class="menu-choice" data-action="menu-online" data-rated="0" data-key="2">
-            <span class="menu-name">Casual <kbd>2</kbd></span><span class="menu-about">Just for fun: no rating changes</span>
-          </button>
-          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+          <div class="pc-row">
+          <button type="button" class="pc-btn big" data-action="menu-online" data-rated="1" data-key="1" data-icon="shield"><span class="name">Rated <kbd>1</kbd></span><span class="about">Counts for your rating. Needs an account on the site</span></button>
+          <button type="button" class="pc-btn" data-action="menu-online" data-rated="0" data-key="2" data-icon="smile"><span class="name">Casual <kbd>2</kbd></span><span class="about">Just for fun: no rating changes</span></button>
+          </div>
+          <button type="button" class="menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen online" data-screen="online-setup">
+<section class="menu-screen menu-panel online" data-screen="online-setup">
           <p class="menu-crumbs" id="online-crumbs">Online › Casual</p>
           <h2 class="menu-title" id="online-title">Casual game</h2>
           <div class="online-lobby">
@@ -233,7 +236,7 @@
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen" data-screen="searching">
+<section class="menu-screen menu-panel" data-screen="searching">
           <p class="menu-crumbs">Online › Rated</p>
           <h2 class="menu-title">Finding an opponent…</h2>
           <p class="menu-searching" id="search-status" aria-live="polite">Connecting…</p>
@@ -241,19 +244,29 @@
           <button type="button" class="btn btn--ghost menu-back" data-action="cancel-search">Cancel <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen" data-screen="colours">
-          <p class="menu-crumbs">Chess › Board colours</p>
-          <h2 class="menu-title">Board colours</h2>
-          <div class="menu-colours">
-            <button type="button" class="menu-colour" data-action="board" data-board="green" data-key="1"><span class="swatch"></span>Green <kbd>1</kbd></button>
-            <button type="button" class="menu-colour" data-action="board" data-board="brown" data-key="2"><span class="swatch"></span>Brown <kbd>2</kbd></button>
-            <button type="button" class="menu-colour" data-action="board" data-board="blue" data-key="3"><span class="swatch"></span>Blue <kbd>3</kbd></button>
-            <button type="button" class="menu-colour" data-action="board" data-board="grey" data-key="4"><span class="swatch"></span>Grey <kbd>4</kbd></button>
+        <section class="menu-screen pc-screen daily-screen" data-screen="daily">
+          <p class="menu-crumbs">Chess › Daily</p>
+          <h2 class="menu-title">Daily puzzles</h2>
+          <div id="daily-list" class="daily-list"></div>
+          <button type="button" class="menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen menu-panel skins-screen" data-screen="skins">
+          <p class="menu-crumbs">Chess › Skins</p>
+          <h2 class="menu-title">Skins</h2>
+          <div class="skins-body">
+            <div id="skin-preview" class="skin-preview" aria-label="Preview"></div>
+            <div class="skins-pick">
+              <p class="skins-h">Board</p>
+              <div id="skin-boards" class="skin-boards"></div>
+              <p class="skins-h">Pieces</p>
+              <div id="skin-pieces" class="skin-pieces"></div>
+            </div>
           </div>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen" data-screen="settings">
+<section class="menu-screen menu-panel" data-screen="settings">
           <p class="menu-crumbs">Chess › Settings</p>
           <h2 class="menu-title">Settings</h2>
           <button type="button" class="menu-toggle" data-action="sound" data-key="1"><span>Sound <kbd>1</kbd></span><b id="pref-sound"></b></button>
@@ -261,11 +274,12 @@
           <button type="button" class="menu-toggle" data-action="pref" data-pref="dots" data-key="3"><span>Legal-move dots <kbd>3</kbd></span><b id="pref-dots"></b></button>
           <button type="button" class="menu-toggle" data-action="pref" data-pref="anim" data-key="4"><span>Piece animation <kbd>4</kbd></span><b id="pref-anim"></b></button>
           <button type="button" class="menu-toggle" data-action="flip" data-key="5"><span>Flip the board <kbd>5</kbd></span><b id="pref-flip"></b></button>
-          <button type="button" class="menu-toggle no-touch" data-action="menu-go" data-to="keys" data-key="6"><span>Keys <kbd>6</kbd></span><b>›</b></button>
+          <button type="button" class="menu-toggle" data-action="fx" data-key="6"><span>Effects <kbd>6</kbd></span><b id="pref-fx"></b></button>
+          <button type="button" class="menu-toggle no-touch" data-action="menu-go" data-to="keys" data-key="7"><span>Keys <kbd>7</kbd></span><b>›</b></button>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-        <section class="menu-screen keys" data-screen="keys">
+<section class="menu-screen menu-panel keys" data-screen="keys">
           <p class="menu-crumbs">Settings › Keys</p>
           <h2 class="menu-title">Keys</h2>
           <p class="keys-note">Click a key, then press the new one (<kbd>Esc</kbd> cancels). <kbd>Ctrl</kbd>+<kbd>Z</kbd> always undoes.</p>
@@ -274,6 +288,28 @@
           <button type="button" class="btn btn--ghost" data-action="keys-reset">Reset keys</button>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
+      </div>
+    </div>
+
+    <!-- In the menus with a game going on: the game, small, and the way back (ui/main.ts) -->
+    <aside id="back-card" class="back-card" aria-label="Your game" hidden>
+      <div id="bc-board" class="bc-board" aria-hidden="true"></div>
+      <div class="bc-info">
+        <p class="bc-title" id="bc-title"></p>
+        <p class="bc-status" id="bc-status"></p>
+        <button type="button" class="btn btn--primary bc-go" data-action="back-to-game">Back to game <kbd>G</kbd></button>
+      </div>
+    </aside>
+
+    <!-- Starting something else over a game in progress -->
+    <div id="leave-ask" class="leave-ask" hidden>
+      <div class="leave-card" role="alertdialog" aria-labelledby="leave-title" aria-describedby="leave-text">
+        <p class="leave-title" id="leave-title">Leave this game?</p>
+        <p class="leave-text" id="leave-text"></p>
+        <div class="leave-actions">
+          <button type="button" class="btn btn--primary" data-action="leave-yes">Leave <kbd>Enter</kbd></button>
+          <button type="button" class="btn" data-action="leave-no">Stay <kbd>Esc</kbd></button>
+        </div>
       </div>
     </div>
 

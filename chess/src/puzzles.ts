@@ -119,7 +119,8 @@ export function loadIndex(): Promise<PuzzleIndex> {
   return index;
 }
 
-function loadBand(band: number): Promise<Puzzle[]> {
+/** A band file's puzzles (100 rating points), in file order; fetched once. */
+export function loadBand(band: number): Promise<Puzzle[]> {
   let p = bands.get(band);
   if (!p) {
     p = fetch(`puzzles/b${String(band).padStart(2, '0')}.json`)

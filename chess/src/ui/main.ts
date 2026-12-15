@@ -5,6 +5,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import './style.css';
+import './menus.css';
 import { Game } from '../game';
 import { NotImplementedError } from '../todo';
 import { type ChessGame, type Color, type GameStatus, type Move, type Piece, type PieceType, type Square, START_FEN } from '../types';
@@ -40,22 +41,49 @@ const ticketOf = (a: Account) => (a.kind === 'signed-in' ? a.ticket : undefined)
 /** A player's name: their account name in online games, the bot and You against a bot, otherwise White/Black. */
 const nameOf = (color: Color) =>
   ui.bot ? (color === ui.bot.color ? `${ui.bot.bot.avatar} ${ui.bot.bot.name}` : 'You') : ui.online?.players[color]?.name ?? COLOR_NAME[color];
-import { pieceUrl } from './pieces';
+import { PIECE_SETS, pieceSet, pieceUrl, setPieceSet } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
 import { applySlides, clearSlides, queueSlide, setSlidesEnabled } from './slides';
 import {
+  BOARD_COLOURS,
+  BOARD_SWATCHES,
   type MenuScreen,
   applyLook,
   closeMenu,
+  cycleFx,
   menuBack,
   menuKey,
+  menuOpen,
+  menuScreen,
   onCancelSearch,
+  onMenuClose,
+  onScreenOpen,
   openMenu,
+  openTab,
   prefs,
   renderMenu,
   setBoardColour,
   togglePref,
 } from './menu';
+import { dressButtons, enterScreen, launchFrom, startFall, stopFall } from './menu-art';
+import { GOLD, PIECE_COLORS, burst, popout, shake } from './fx';
+import {
+  DAILY_FIRST,
+  FAILED,
+  LEVELS,
+  SOLVED_LATER,
+  SOLVED_ON_THE_DAY,
+  dailyPuzzles,
+  dailyXp,
+  dayLabel,
+  marksOf,
+  monthGrid,
+  readRecord,
+  setMark,
+  shiftDay,
+  streak as dailyStreak,
+  today,
+} from './daily';
 import { type SoundKind, isMuted, playSound, setMuted, unlockAudio } from './sound';
 import { KEY_ACTIONS, type KeyAction, actionFor, bindKey, bindings, keyName, keyOf, resetKeys } from './keys';
 import {
@@ -76,6 +104,7 @@ import {
   type Puzzle,
   THEMES,
   done as puzzlesDone,
+  loadBand,
   loadIndex,
   pickPuzzle,
   puzzleGoal,
@@ -184,6 +213,8 @@ interface PuzzleRun {
   /** The rating change, once it's over (null: not rated). */
   change: number | null;
   xp: number;
+  /** A daily puzzle (Daily tab): its day and level (0 easy, 1 medium, 2 hard). Not rated. */
+  daily: { day: string; level: number } | null;
 }
 
 // Problems reported by the engine, shown in the notice box.
@@ -427,7 +458,6 @@ function render(): void {
   renderPlayers(turn, over);
   renderStatus(turn, status);
   renderMoves();
-  renderPuzzleButton();
   renderResult(status);
   renderPromotion();
   renderNotice();
@@ -440,6 +470,7 @@ function render(): void {
   soundBtn.classList.toggle('is-muted', isMuted());
   soundBtn.title = isMuted() ? 'Sound off (M)' : 'Sound on (M)';
   renderMenu({ muted: isMuted(), flipped: ui.flipped });
+  renderBackCard();
 }
 
 function coord(kind: 'rank' | 'file', text: string): HTMLElement {
@@ -1018,9 +1049,23 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
   ui.resultDismissed = false;
   render();
   flushPremove();
+  moveEffects(move, after, color);
   if (ui.bot && !remote) void botTurn();
   if (ui.puzzle && !remote) puzzleMoved(move, after);
   else if (!ui.puzzle) tipsAfterMove(move, after, remote);
+}
+
+/** Popouts and bursts (fx.ts): check, mate, draws, captures. */
+function moveEffects(move: Move, after: GameStatus | null, color: Color): void {
+  if (move.captured) burst(boardEl.querySelector(`[data-square="${move.to}"]`), [...PIECE_COLORS[other(color)]], 12);
+  if (!after) return;
+  if (after.kind === 'checkmate') {
+    popout('CHECKMATE!', 'mate');
+    burst(boardEl, [...PIECE_COLORS[after.winner], ...GOLD], 46, 1.4);
+    shake();
+  } else if (after.kind === 'stalemate') popout('STALEMATE', 'draw');
+  else if (after.kind === 'draw') popout('DRAW', 'draw');
+  else if (after.inCheck) popout('CHECK', 'check');
 }
 
 // ── Bots ────────────────────────────────────────────────────────────────────
@@ -1202,6 +1247,8 @@ let puzzleTheme = localStorage.getItem('chess:puzzle-theme') || 'any';
 let puzzleReplay = false;
 let puzzleTotal = 0;
 let puzzleNote = '';
+/** Clean solves in a row (a popout from 2 on). */
+let puzzleStreak = 0;
 
 const num = (n: number) => n.toLocaleString('en-US');
 
@@ -1238,7 +1285,7 @@ async function nextPuzzle(): Promise<void> {
   startPuzzle(p, false);
 }
 
-function startPuzzle(p: Puzzle, retry: boolean): void {
+function startPuzzle(p: Puzzle, retry: boolean, daily: PuzzleRun['daily'] = null): void {
   closeMenu();
   coach.close();
   newGame(); // leaves any online game, bot game or puzzle
@@ -1260,9 +1307,10 @@ function startPuzzle(p: Puzzle, retry: boolean): void {
     hint: null,
     hinted: false,
     shown: false,
-    practice: retry || puzzlesSeen.has(p.id) || puzzlesDone.has(p.id),
+    practice: retry || !!daily || puzzlesSeen.has(p.id) || puzzlesDone.has(p.id),
     change: null,
     xp: 0,
+    daily,
   };
   ui.flipped = solver === 'b';
   clearSlides();
@@ -1319,6 +1367,8 @@ function takeBackWrong(run: PuzzleRun): void {
 function puzzleOver(run: PuzzleRun, solved: boolean): void {
   run.state = solved ? 'solved' : 'failed';
   const id = run.p.id;
+  // the streak: clean solves in a row (not a retry or a replay, no hint)
+  const clean = solved && !run.practice && !run.hinted && !run.shown;
   puzzlesSeen.add(id);
   saveSeen();
   if (!run.practice && !(solved && run.hinted) && !run.shown) {
@@ -1334,7 +1384,22 @@ function puzzleOver(run: PuzzleRun, solved: boolean): void {
     fresh = true;
     puzzlesDone.add(id);
     saveDone();
-    run.xp = run.hinted ? Math.floor(puzzleXp(run.p.rating) / 2) : puzzleXp(run.p.rating);
+    if (!run.daily) run.xp = run.hinted ? Math.floor(puzzleXp(run.p.rating) / 2) : puzzleXp(run.p.rating);
+  }
+  if (run.daily && solved && !run.shown) {
+    const { day, level } = run.daily;
+    const onTheDay = day === today();
+    if (setMark(dailyRec, day, level, onTheDay ? SOLVED_ON_THE_DAY : SOLVED_LATER)) {
+      const base = run.hinted ? Math.floor(puzzleXp(run.p.rating) / 2) : puzzleXp(run.p.rating);
+      run.xp = dailyXp(base, onTheDay);
+      if (onTheDay) setTimeout(() => popout(`🔥 Daily streak ${dailyStreak(dailyRec, day)}`, 'streak'), 900);
+    }
+  }
+  if (!run.daily) {
+    if (clean) {
+      puzzleStreak++;
+      if (puzzleStreak >= 2) setTimeout(() => popout(`🔥 ${puzzleStreak} in a row`, 'streak'), 900);
+    } else if (!solved && !run.shown) puzzleStreak = 0;
   }
   tellSite({ type: 'puzzles', ids: fresh ? [id] : [], rating: puzzleStats.rating });
   if (run.xp) addXp(run.xp, {});
@@ -1347,6 +1412,8 @@ function puzzleOver(run: PuzzleRun, solved: boolean): void {
 
 function showSolution(run: PuzzleRun): void {
   clearTimeout(puzzleTimer);
+  if (run.daily) setMark(dailyRec, run.daily.day, run.daily.level, FAILED); // showing it counts as failed, for good
+  if (!run.daily) puzzleStreak = 0;
   if (run.state === 'playing' || run.state === 'starting') puzzleOver(run, false); // counts as failed
   takeBackWrong(run);
   run.shown = true;
@@ -1358,8 +1425,10 @@ function showSolution(run: PuzzleRun): void {
 function onPuzzleAction(action: string): void {
   const run = ui.puzzle;
   if (!run) return;
-  if (action === 'next') void nextPuzzle();
-  else if (action === 'retry') startPuzzle(run.p, true);
+  if (action === 'next') {
+    if (run.daily) nextDaily(run.daily);
+    else void nextPuzzle();
+  } else if (action === 'retry') startPuzzle(run.p, true, run.daily);
   else if (action === 'solution') showSolution(run);
   else if (action === 'hint' && run.state === 'playing' && run.hint === null) {
     const uci = run.p.moves[run.step];
@@ -1368,9 +1437,13 @@ function onPuzzleAction(action: string): void {
     renderPuzzleBar();
     render();
   } else if (action === 'exit') {
+    const daily = run.daily;
     endPuzzle();
     newGame();
-    openPuzzles();
+    if (daily) {
+      dailyDay = daily.day;
+      openDaily(true);
+    } else openPuzzles();
   }
 }
 
@@ -1379,7 +1452,7 @@ function puzzleKey(key: string): boolean {
   const run = ui.puzzle;
   if (!run || !document.getElementById('menu')!.hidden) return false;
   const over = run.state === 'solved' || run.state === 'failed';
-  if (key === 'n' && over) onPuzzleAction('next');
+  if (key === 'n' && over && (!run.daily || nextDailyLevel(run.daily) !== null)) onPuzzleAction('next');
   else if (key === 'r' && over) onPuzzleAction('retry');
   else if (key === 'h' && run.state === 'playing') onPuzzleAction('hint');
   else return false;
@@ -1415,7 +1488,7 @@ function renderPuzzleBar(): void {
     const parts: string[] = [];
     if (run.change !== null) parts.push(`Rating ${run.change >= 0 ? '+' : '−'}${Math.abs(run.change)}`);
     if (run.xp) parts.push(`+${run.xp} XP`);
-    if (run.change === null && !run.xp && !run.shown) parts.push('Practice: not rated');
+    if (run.change === null && !run.xp && !run.shown && !run.daily) parts.push('Practice: not rated');
     lines.push(parts.join(' · '));
     const themes = shownThemes(run.p);
     lines.push(
@@ -1424,20 +1497,27 @@ function renderPuzzleBar(): void {
   } else if (run.hint !== null) {
     lines.push('Hint: the marked piece moves.');
   }
-  lines.push(completedHtml());
+  if (run.daily) {
+    const later = run.daily.day !== today();
+    if (over && later && run.xp) lines.push('An earlier day: half the XP, no streak.');
+  } else lines.push(completedHtml());
+  const nextLabel = run.daily ? (nextDailyLevel(run.daily) === null ? '' : 'Next daily <kbd>N</kbd>') : 'Next <kbd>N</kbd>';
+  const exitTitle = run.daily ? 'Back to Daily' : 'Back to Puzzles';
   const actions = over
     ? [
-        { id: 'next', label: 'Next <kbd>N</kbd>', main: true },
+        ...(nextLabel ? [{ id: 'next', label: nextLabel, main: true }] : []),
         { id: 'retry', label: '↺ Retry <kbd>R</kbd>' },
         ...(run.state === 'failed' && !run.shown ? [{ id: 'solution', label: 'Show solution' }] : []),
-        { id: 'exit', label: '✕', title: 'Back to Puzzles' },
+        { id: 'exit', label: '✕', title: exitTitle },
       ]
     : [
         { id: 'hint', label: '💡 Hint <kbd>H</kbd>' },
         { id: 'solution', label: 'Show solution' },
-        { id: 'exit', label: '✕', title: 'Back to Puzzles' },
+        { id: 'exit', label: '✕', title: exitTitle },
       ];
-  coach.bar({ title: '🧩 Puzzle', side: `Rating <b>${puzzleStats.rating}</b>`, goal, lines: lines.filter(Boolean), actions }, onPuzzleAction);
+  const title = run.daily ? `🗓️ Daily · ${LEVELS[run.daily.level].label}` : '🧩 Puzzle';
+  const sideHtml = run.daily ? `🔥 <b>${dailyStreak(dailyRec, today())}</b>` : `Rating <b>${puzzleStats.rating}</b>`;
+  coach.bar({ title, side: sideHtml, goal, lines: lines.filter(Boolean), actions }, onPuzzleAction);
 }
 
 /** The Puzzles screen: your rating, completed count, theme, start. */
@@ -1476,7 +1556,6 @@ function renderPuzzleMenu(): void {
 }
 
 function openPuzzles(): void {
-  if (ui.online && !ui.online.result) return; // not in the middle of an online game
   coach.close();
   renderPuzzleMenu();
   openMenu('puzzles');
@@ -1488,9 +1567,300 @@ function openPuzzles(): void {
     .catch(() => undefined);
 }
 
-function renderPuzzleButton(): void {
-  const btn = document.querySelector<HTMLButtonElement>('.practice-btn[data-action="puzzles"]');
-  if (btn) btn.hidden = !!ui.online || !!ui.puzzle;
+
+// ── The top bar, the way back to a game, leaving one ─────────────────────────
+// The menus open over a game without stopping it (online clocks run, a bot
+// replies, a puzzle's opponent moves). While they're open, a card in the
+// bottom right shows the game and leads back to it (G). Starting something
+// else asks first; an online game in progress has to be finished or resigned.
+
+const backCard = $('#back-card');
+const leaveAsk = $('#leave-ask');
+
+/** What's going on that the menus would take you away from (null: nothing worth keeping). */
+function liveGame(): string | null {
+  const run = ui.puzzle;
+  if (run) return run.state === 'playing' || run.state === 'starting' ? (run.daily ? 'Daily puzzle' : 'Puzzle') : null;
+  if (ui.online) return ui.online.result ? null : 'Online game';
+  if (!ui.game || ui.records.length === 0 || gameOver()) return null;
+  return ui.bot ? `vs ${ui.bot.bot.name}` : 'Pass and play';
+}
+
+function renderBackCard(): void {
+  const label = menuOpen() ? liveGame() : null;
+  backCard.hidden = !label;
+  if (!label || !ui.game) return;
+  const g = ui.game;
+  const board = displayBoard(readBoard(g));
+  const cells: string[] = [];
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const sq = cellToSquare(row, col);
+      const piece = board[sq];
+      cells.push(
+        `<span class="bc-sq ${(row + col) % 2 ? 'dark' : 'light'}"${piece ? ` style="background-image:url(&quot;${pieceUrl(piece)}&quot;)"` : ''}></span>`,
+      );
+    }
+  }
+  $('#bc-board').innerHTML = cells.join('');
+  $('#bc-title').textContent = label;
+  renderBackStatus();
+}
+
+/** The status line (and online clocks): also ticked with the clocks. */
+function renderBackStatus(): void {
+  if (backCard.hidden) return;
+  let text = $('#status .status-text').textContent ?? '';
+  if (ui.online) {
+    const clock = (id: string) => document.querySelector(`#${id} .clock:not([hidden])`)?.textContent ?? '';
+    const clocks = [clock('player-bottom'), clock('player-top')].filter(Boolean);
+    if (clocks.length) text += ` · ${clocks.join(' – ')}`;
+  }
+  $('#bc-status').textContent = text;
+  const turn = ui.game ? safe(() => ui.game!.turn(), 'w' as Color) : 'w';
+  backCard.classList.toggle('your-move', !!ui.online && !ui.online.result && ui.myColor === turn);
+}
+
+let leaveGo: (() => void) | null = null;
+
+/** Start something else: straight away if nothing is going on, else ask (an online game in progress: not at all). */
+function guardLeave(go: () => void): void {
+  const live = liveGame();
+  if (!live || ui.puzzle) return go(); // a puzzle can be left any time
+  const online = !!ui.online && ui.records.length > 0;
+  $('#leave-title').textContent = online ? 'You’re in an online game' : 'Leave this game?';
+  $('#leave-text').textContent = online
+    ? 'Finish it, offer a draw or resign first (Board tab).'
+    : `Your game (${live}) ends if you start something else.`;
+  leaveAsk.querySelector<HTMLElement>('[data-action="leave-yes"]')!.hidden = online;
+  leaveGo = online ? null : go;
+  leaveAsk.hidden = false;
+  leaveAsk.querySelector<HTMLElement>(online ? '[data-action="leave-no"]' : '[data-action="leave-yes"]')!.focus();
+}
+
+function answerLeave(yes: boolean): void {
+  leaveAsk.hidden = true;
+  const go = leaveGo;
+  leaveGo = null;
+  if (yes && go) go();
+}
+
+/** A tab of the top bar. */
+function openTabFor(tab: string): void {
+  coach.close();
+  switch (tab) {
+    case 'board':
+      closeMenu();
+      return;
+    case 'puzzles':
+      renderPuzzleMenu();
+      openTab('puzzles');
+      void loadIndex()
+        .then((index) => {
+          puzzleTotal = index.total;
+          renderPuzzleMenu();
+        })
+        .catch(() => undefined);
+      return;
+    case 'daily':
+      openDaily(true);
+      return;
+    case 'play':
+    case 'skins':
+    case 'settings':
+      openTab(tab);
+      return;
+    default:
+      openTab('home');
+  }
+}
+
+// The menus open and close: the backdrop, the buttons, the screens that fill themselves in.
+onScreenOpen((to, from) => {
+  const el = document.querySelector<HTMLElement>(`#menu [data-screen="${to}"]`);
+  if (to === 'skins') renderSkins();
+  if (to === 'daily') void renderDaily();
+  if (el) {
+    dressButtons(el);
+    enterScreen(el);
+  }
+  if (from === null) startFall($<HTMLCanvasElement>('#menu-fall'));
+  renderBackCard();
+});
+onMenuClose(() => {
+  stopFall();
+  renderBackCard();
+});
+setInterval(renderBackStatus, 500);
+
+// ── Daily puzzles (daily.ts) ────────────────────────────────────────────────
+
+let dailyRec = readRecord();
+let dailyDay = today();
+let dailyMonth = dailyDay.slice(0, 7);
+let dailyCal = false;
+const dailyCache = new Map<string, Puzzle[]>();
+let dailyNote = '';
+
+function openDaily(asTab: boolean): void {
+  dailyRec = readRecord();
+  if (dailyDay > today()) dailyDay = today();
+  if (asTab) openTab('daily');
+  else openMenu('daily');
+}
+
+const MONTH = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+};
+
+async function renderDaily(): Promise<void> {
+  const host = document.getElementById('daily-list');
+  if (!host) return;
+  const day = dailyDay;
+  const t = today();
+  const marks = marksOf(dailyRec, day);
+  const run = dailyStreak(dailyRec, t);
+  const puzzles = dailyCache.get(day);
+  const top =
+    `<div class="dl-top">` +
+    `<button type="button" class="dl-nav" data-action="daily-day" data-by="-1" ${day <= DAILY_FIRST ? 'disabled' : ''} aria-label="The day before">‹</button>` +
+    `<button type="button" class="dl-date" data-action="daily-cal" aria-expanded="${dailyCal}">${day === t ? 'Today · ' : ''}${escapeHtml(dayLabel(day))} ▾</button>` +
+    `<button type="button" class="dl-nav" data-action="daily-day" data-by="1" ${day >= t ? 'disabled' : ''} aria-label="The day after">›</button>` +
+    `<span class="dl-streak${run ? ' on' : ''}">🔥 ${run} day${run === 1 ? '' : 's'} in a row</span>` +
+    `</div>`;
+  let cal = '';
+  if (dailyCal) {
+    const record = dailyRec;
+    const cells = monthGrid(dailyMonth)
+      .flat()
+      .map((d) => {
+        if (!d) return '<span></span>';
+        const m = marksOf(record, d);
+        const cls = [
+          'dl-day',
+          d === t ? 'today' : '',
+          d === day ? 'picked' : '',
+          m.includes(SOLVED_ON_THE_DAY) ? 'solved' : m.some((x) => x === SOLVED_LATER) ? 'later' : m.includes(FAILED) ? 'failed' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const off = d < DAILY_FIRST || d > t;
+        return `<button type="button" class="${cls}" data-action="daily-pick" data-day="${d}" ${off ? 'disabled' : ''}>${Number(d.slice(8))}</button>`;
+      })
+      .join('');
+    cal =
+      `<div class="dl-cal">` +
+      `<div class="dl-cal-head"><button type="button" class="dl-nav" data-action="daily-month" data-by="-1" ${dailyMonth <= DAILY_FIRST.slice(0, 7) ? 'disabled' : ''} aria-label="Month before">‹</button>` +
+      `<span>${escapeHtml(MONTH(dailyMonth))}</span>` +
+      `<button type="button" class="dl-nav" data-action="daily-month" data-by="1" ${dailyMonth >= t.slice(0, 7) ? 'disabled' : ''} aria-label="Month after">›</button></div>` +
+      `<div class="dl-cal-grid">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((w) => `<b>${w}</b>`).join('')}${cells}</div>` +
+      `</div>`;
+  }
+  const buttons = LEVELS.map((level, i) => {
+    const m = marks[i];
+    const p = puzzles?.[i];
+    const state = m === SOLVED_ON_THE_DAY || m === SOLVED_LATER ? '✓ Solved' : m === FAILED ? '✗ Failed (solution shown)' : '';
+    const about = p ? `${escapeHtml(puzzleGoal(p))} · ${p.rating}${state ? `<br><b>${state}</b>` : ''}` : 'Loading…';
+    const icon = m === FAILED ? 'cross' : m ? 'check' : '';
+    return (
+      `<button type="button" class="pc-btn dl-btn${m ? ` marked-${m}` : ''}${i === 1 ? ' big' : ''}" data-action="daily-start" data-level="${i}" data-key="${i + 1}" data-piece="${level.piece}"${icon ? ` data-icon="${icon}"` : ''}${p ? '' : ' disabled'}>` +
+      `<span class="name">${level.label} <kbd>${i + 1}</kbd></span><span class="about">${about}</span></button>`
+    );
+  }).join('');
+  const later = day !== t ? '<p class="dl-note">An earlier day: half the XP, and it doesn’t count for the streak.</p>' : '';
+  const note = dailyNote ? `<p class="dl-note" role="status">${escapeHtml(dailyNote)}</p>` : '';
+  host.innerHTML = top + cal + `<div class="pc-row dl-row">${buttons}</div>` + later + note;
+  dressButtons(host);
+  if (!puzzles) {
+    try {
+      const got = await dailyPuzzles(day, loadBand);
+      dailyCache.set(day, got);
+      dailyNote = '';
+    } catch (err) {
+      console.error(err);
+      dailyNote = 'Couldn’t load the puzzles (offline?).';
+      return;
+    }
+    if (dailyDay === day && menuOpen() && menuScreen() === 'daily') void renderDaily();
+  }
+}
+
+function startDaily(level: number): void {
+  const p = dailyCache.get(dailyDay)?.[level];
+  if (!p) return;
+  startPuzzle(p, false, { day: dailyDay, level });
+}
+
+/** The day's next level not done yet (after this one), or null. */
+function nextDailyLevel(d: { day: string; level: number }): number | null {
+  const marks = marksOf(dailyRec, d.day);
+  for (let k = 1; k < LEVELS.length; k++) {
+    const i = (d.level + k) % LEVELS.length;
+    if (!marks[i]) return i;
+  }
+  return null;
+}
+
+function nextDaily(d: { day: string; level: number }): void {
+  const next = nextDailyLevel(d);
+  dailyDay = d.day;
+  const p = next === null ? null : dailyCache.get(d.day)?.[next];
+  if (p && next !== null) startPuzzle(p, false, { day: d.day, level: next });
+  else {
+    endPuzzle();
+    newGame();
+    openDaily(true);
+  }
+}
+
+// ── Skins: board colours and piece sets ─────────────────────────────────────
+
+/** A small position to show the skin on (the Italian game), with an arrow. */
+const PREVIEW_FEN = 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+
+function renderSkins(): void {
+  const boards = document.getElementById('skin-boards');
+  if (boards) {
+    boards.innerHTML = BOARD_COLOURS.map((b, i) => {
+      const [l, d] = BOARD_SWATCHES[b];
+      return `<button type="button" class="skin-board" data-action="board" data-board="${b}" data-key="${i + 1}" style="--l:${l};--d:${d}"><span class="swatch"></span>${b[0].toUpperCase() + b.slice(1)} <kbd>${i + 1}</kbd></button>`;
+    }).join('');
+    renderMenu({ muted: isMuted(), flipped: ui.flipped });
+  }
+  const sets = document.getElementById('skin-pieces');
+  if (sets) {
+    const sample: Piece[] = [
+      { type: 'k', color: 'w' },
+      { type: 'q', color: 'b' },
+      { type: 'n', color: 'w' },
+      { type: 'b', color: 'b' },
+      { type: 'r', color: 'w' },
+      { type: 'p', color: 'b' },
+    ];
+    sets.innerHTML = PIECE_SETS.map(
+      (s) =>
+        `<button type="button" class="skin-set${s.id === pieceSet() ? ' is-on' : ''}" data-action="piece-set" data-set="${s.id}" aria-pressed="${s.id === pieceSet()}">` +
+        `<span class="skin-set-row">${sample.map((p) => `<img src="${pieceUrl(p, s.id)}" alt="" />`).join('')}</span>${s.label}</button>`,
+    ).join('');
+  }
+  const preview = document.getElementById('skin-preview');
+  if (preview) {
+    const g = new Game(PREVIEW_FEN);
+    const cells: string[] = [];
+    for (let row = 0; row < 8; row++) {
+      for (let col = 0; col < 8; col++) {
+        const sq = (7 - row) * 8 + col;
+        const piece = g.pieceAt(sq);
+        cells.push(`<span class="bc-sq ${(row + col) % 2 ? 'dark' : 'light'}"${piece ? ` style="background-image:url(&quot;${pieceUrl(piece)}&quot;)"` : ''}></span>`);
+      }
+    }
+    const arrow = marksSvg(
+      { arrows: [{ from: 21, to: 38, color: 'orange' }], squares: new Map() },
+      (sq) => ({ row: 7 - Math.floor(sq / 8), col: sq % 8 }),
+    );
+    preview.innerHTML = `<div class="sp-board">${cells.join('')}</div><svg class="marks" viewBox="0 0 8 8" aria-hidden="true">${arrow}</svg>`;
+  }
 }
 
 // ── XP and the rank ──
@@ -2171,7 +2541,59 @@ document.addEventListener('click', (e) => {
   }
   const actionEl = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
   const action = actionEl?.dataset.action;
+  if (actionEl?.classList.contains('pc-btn')) launchFrom(actionEl);
   switch (action) {
+    // ── The top bar and the menus around a game ──
+    case 'tab':
+      openTabFor(actionEl!.dataset.tab ?? 'home');
+      break;
+    case 'back-to-game':
+      closeMenu();
+      break;
+    case 'leave-yes':
+      answerLeave(true);
+      break;
+    case 'leave-no':
+      answerLeave(false);
+      break;
+    case 'fx':
+      cycleFx();
+      render();
+      break;
+    case 'piece-set':
+      if (setPieceSet(actionEl!.dataset.set ?? '')) {
+        renderSkins();
+        render();
+      }
+      break;
+    case 'daily-start':
+      guardLeave(() => startDaily(Number(actionEl!.dataset.level)));
+      break;
+    case 'daily-day': {
+      const to = shiftDay(dailyDay, Number(actionEl!.dataset.by));
+      if (to >= DAILY_FIRST && to <= today()) dailyDay = to;
+      dailyMonth = dailyDay.slice(0, 7);
+      void renderDaily();
+      break;
+    }
+    case 'daily-cal':
+      dailyCal = !dailyCal;
+      dailyMonth = dailyDay.slice(0, 7);
+      void renderDaily();
+      break;
+    case 'daily-month': {
+      const [y, m] = dailyMonth.split('-').map(Number);
+      const d = new Date(y, m - 1 + Number(actionEl!.dataset.by), 1);
+      const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      if (month >= DAILY_FIRST.slice(0, 7) && month <= today().slice(0, 7)) dailyMonth = month;
+      void renderDaily();
+      break;
+    }
+    case 'daily-pick':
+      dailyDay = actionEl!.dataset.day ?? dailyDay;
+      dailyCal = false;
+      void renderDaily();
+      break;
     // ── The menu (ui/menu.ts) ──
     case 'menu':
       openMenu();
@@ -2189,8 +2611,10 @@ document.addEventListener('click', (e) => {
       closeMenu();
       break;
     case 'menu-local':
-      closeMenu();
-      newGame();
+      guardLeave(() => {
+        closeMenu();
+        newGame();
+      });
       break;
     case 'menu-bots':
       renderBots();
@@ -2204,8 +2628,10 @@ document.addEventListener('click', (e) => {
     case 'menu-bot': {
       const bot = BOT_BY_ID[actionEl!.dataset.bot ?? ''];
       if (!bot) break;
-      closeMenu();
-      startBot(bot, botSide);
+      guardLeave(() => {
+        closeMenu();
+        startBot(bot, botSide);
+      });
       break;
     }
     case 'menu-online':
@@ -2223,6 +2649,7 @@ document.addEventListener('click', (e) => {
       break;
     case 'board':
       setBoardColour(actionEl!.dataset.board ?? '');
+      renderSkins();
       render();
       break;
     case 'pref':
@@ -2234,7 +2661,7 @@ document.addEventListener('click', (e) => {
       openPuzzles();
       break;
     case 'puzzle-start':
-      void nextPuzzle();
+      guardLeave(() => void nextPuzzle());
       break;
     case 'puzzle-theme':
       puzzleTheme = actionEl!.dataset.theme ?? 'any';
@@ -2280,7 +2707,7 @@ document.addEventListener('click', (e) => {
 
     // ── Online ──
     case 'create-online':
-      void createOnline();
+      guardLeave(() => void createOnline());
       break;
     case 'signin':
       e.preventDefault();
@@ -2357,6 +2784,18 @@ document.addEventListener('keydown', (e) => {
     renderKeys(e.key === 'Escape' ? '' : bindKey(action, slot, keyOf(e)));
     return;
   }
+  if (!leaveAsk.hidden) {
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      answerLeave(e.key === 'Enter');
+    }
+    return;
+  }
+  if (menuOpen() && keyOf(e) === 'g' && !backCard.hidden && !(e.target as HTMLElement).closest('input, select, textarea')) {
+    e.preventDefault();
+    closeMenu();
+    return;
+  }
   if (menuKey(e)) return;
   if ((e.target as HTMLElement).closest('input, select, textarea')) return;
   if ((e.ctrlKey || e.metaKey) && keyOf(e) === 'z') {
@@ -2384,9 +2823,12 @@ document.addEventListener('keydown', (e) => {
     if (ui.promotion) ui.promotion = null;
     else if (ui.premoves) clearPremoves();
     else if (!resultEl.hidden) ui.resultDismissed = true;
-    else {
+    else if (ui.selected !== null) {
       ui.selected = null;
       ui.selectedIsPremove = false;
+    } else if (!coach.isOpen()) {
+      openMenu(); // nothing to close: the menus
+      return;
     }
     render();
   }
