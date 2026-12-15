@@ -1423,6 +1423,9 @@ function takeBackWrong(run: PuzzleRun): void {
   ui.game.undo();
   const undone = ui.records.pop();
   if (undone) queueMoveSlides(undone.move, true);
+  // The miss is counted (rating, streak); now keep trying from the same position, as after Retry.
+  if (run.state === 'failed' && !run.shown) run.state = 'playing';
+  renderPuzzleBar();
   render();
 }
 
@@ -1472,7 +1475,7 @@ function puzzleOver(run: PuzzleRun, solved: boolean): void {
   tellSite({ type: 'puzzles', ids: fresh ? [id] : [], rating: puzzleStats.rating });
   if (run.xp) addXp(run.xp, {});
   if (solved) coach.good(run.shown ? 'That’s the solution.' : 'Solved!');
-  else if (!run.shown) coach.bad('Not the move.');
+  else if (!run.shown) coach.bad('Not the move. Try again!');
   renderPuzzleBar();
   renderRankLine();
   render();
@@ -1483,8 +1486,8 @@ function showSolution(run: PuzzleRun): void {
   if (run.daily) setMark(dailyRec, run.daily.day, run.daily.level, FAILED); // showing it counts as failed, for good
   if (!run.daily) puzzleStreak = 0;
   if (run.state === 'playing' || run.state === 'starting') puzzleOver(run, false); // counts as failed
-  takeBackWrong(run);
   run.shown = true;
+  takeBackWrong(run);
   run.hint = null;
   renderPuzzleBar();
   puzzleTimer = setTimeout(() => puzzleAutoMove(run), 500);
