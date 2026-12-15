@@ -9,6 +9,10 @@
 //   chess-puzzles-done    the ids you've completed: solved, without Show solution
 //   chess-puzzles-seen    the ids you've been given (failed ones come back later)
 
+import { Game } from './game';
+import { findMove } from './net/uci';
+import type { Color, PieceType } from './types';
+
 export type PuzzleRow = [id: string, fen: string, moves: string, rating: number, themes: string];
 
 export interface Puzzle {
@@ -47,11 +51,53 @@ export function themeName(t: string): string {
   return special[t] ?? t.replace(/([A-Z])/g, ' $1').toLowerCase();
 }
 
+const VALUE: Record<PieceType, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+function material(g: Game, color: Color): number {
+  let sum = 0;
+  for (let sq = 0; sq < 64; sq++) {
+    const piece = g.pieceAt(sq);
+    if (piece?.color === color) sum += VALUE[piece.type];
+  }
+  return sum;
+}
+
+const goals = new Map<string, string>();
+/**
+ * What the puzzle asks for, worked out by playing the solution: "Mate in 2",
+ * "Win material" (you end at least 2 pawns' worth up on where you started),
+ * "Save the game" (Lichess: the best you can do is hold), else "Get a winning position".
+ */
+export function puzzleGoal(p: Puzzle): string {
+  const known = goals.get(p.id);
+  if (known) return known;
+  let goal = 'Get a winning position';
+  const yourMoves = Math.floor(p.moves.length / 2);
+  const mateIn = p.themes.find((t) => /^mateIn\d$/.test(t));
+  if (mateIn) goal = `Mate in ${mateIn.slice(6)}`;
+  else if (p.themes.includes('equality')) goal = 'Save the game';
+  else {
+    try {
+      const g = new Game(p.fen);
+      g.makeMove(findMove(g, p.moves[0])!);
+      const you = g.turn();
+      const them: Color = you === 'w' ? 'b' : 'w';
+      const before = material(g, you) - material(g, them);
+      for (const uci of p.moves.slice(1)) g.makeMove(findMove(g, uci)!);
+      const status = g.status();
+      if (status.kind === 'checkmate') goal = `Mate in ${yourMoves}`;
+      else if (material(g, you) - material(g, them) - before >= 2) goal = 'Win material';
+    } catch {
+      /* a puzzle the engine can't replay (the tests make sure there are none) */
+    }
+  }
+  goals.set(p.id, goal);
+  return goal;
+}
+
 const FIRST_BAND = 5;
 const LAST_BAND = 28;
 export const START_RATING = 1000;
 
-const bandOf = (rating: number) => Math.min(LAST_BAND, Math.max(FIRST_BAND, Math.floor(rating / 100)));
 const fromRow = ([id, fen, moves, rating, themes]: PuzzleRow): Puzzle => ({
   id,
   fen,
@@ -130,18 +176,21 @@ export function ratingAfter(rating: number, puzzle: number, won: 0 | 1, played: 
 export const puzzleXp = (rating: number) => 10 + Math.floor(rating / 100);
 
 /**
- * The next puzzle near `rating` with the theme: one you haven't seen; then one
- * you failed and haven't completed; with `replay`, also completed ones. Nearest
- * bands first. null: nothing left (with this theme).
+ * A random puzzle with the theme, from all of them: one you haven't seen; then
+ * one you failed and haven't completed; with `replay`, also completed ones.
+ * null: nothing left (with this theme). Your rating doesn't decide what you get;
+ * it goes up or down by how hard the puzzle was.
  */
-export async function pickPuzzle(rating: number, theme: string, replay = false): Promise<Puzzle | null> {
+export async function pickPuzzle(theme: string, replay = false): Promise<Puzzle | null> {
   const test = (THEMES.find((t) => t.id === theme) ?? THEMES[0]).test;
-  const home = bandOf(rating);
-  const order: number[] = [home];
-  for (let d = 1; order.length < LAST_BAND - FIRST_BAND + 1; d++) {
-    if (home + d <= LAST_BAND) order.push(home + d);
-    if (home - d >= FIRST_BAND) order.push(home - d);
-  }
+  const sizes = (await loadIndex()).bands;
+  // the bands in a random order, bigger ones more likely first, so every puzzle is about as likely
+  const order = Object.keys(sizes)
+    .map(Number)
+    .filter((b) => b >= FIRST_BAND && b <= LAST_BAND)
+    .map((b) => ({ b, key: Math.random() ** (1 / Math.max(1, sizes[b])) }))
+    .sort((x, y) => y.key - x.key)
+    .map((x) => x.b);
   const passes: ((p: Puzzle) => boolean)[] = [
     (p) => !seen.has(p.id) && !done.has(p.id),
     (p) => !done.has(p.id),
@@ -150,11 +199,7 @@ export async function pickPuzzle(rating: number, theme: string, replay = false):
   for (const pass of passes) {
     for (const band of order) {
       const list = (await loadBand(band)).filter((p) => test(p) && pass(p));
-      if (list.length) {
-        // the nearest few to the rating, one of them at random
-        list.sort((a, b) => Math.abs(a.rating - rating) - Math.abs(b.rating - rating));
-        return list[Math.floor(Math.random() * Math.min(8, list.length))];
-      }
+      if (list.length) return list[Math.floor(Math.random() * list.length)];
     }
   }
   return null;

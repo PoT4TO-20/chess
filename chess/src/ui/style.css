@@ -761,3 +761,16 @@ html[data-board='grey'] { --light-sq: #e4e4e4; --dark-sq: #9a9a9a; --light-coord
 /* Settings: no last-move highlight, no legal-move dots */
 #board.no-last .sq.last-move::before { background: none; }
 #board.no-dots .sq.target .marker { display: none; }
+
+/* ── Arrows and highlighted squares the player draws (marks.ts) ─────────── */
+.sq.marked { background-image: linear-gradient(var(--mark), var(--mark)); }
+.marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+.mark-arrow { opacity: 0.8; }
+.mark-arrow.is-preview { opacity: 0.6; }
