@@ -7,7 +7,7 @@
 import './style.css';
 import { Game } from '../game';
 import { NotImplementedError } from '../todo';
-import type { ChessGame, Color, GameStatus, Move, Piece, PieceType, Square } from '../types';
+import { type ChessGame, type Color, type GameStatus, type Move, type Piece, type PieceType, type Square, START_FEN } from '../types';
 import { OnlineClient } from '../net/client';
 import type { ClientMessage, GameResult, GameState, ServerMessage } from '../net/protocol';
 import { findMove, moveToUci } from '../net/uci';
@@ -37,8 +37,9 @@ async function refreshAccount(): Promise<Account> {
 }
 const ticketOf = (a: Account) => (a.kind === 'signed-in' ? a.ticket : undefined);
 
-/** A player's name: their account name in online games, otherwise White/Black. */
-const nameOf = (color: Color) => ui.online?.players[color]?.name ?? COLOR_NAME[color];
+/** A player's name: their account name in online games, the bot and You against a bot, otherwise White/Black. */
+const nameOf = (color: Color) =>
+  ui.bot ? (color === ui.bot.color ? `${ui.bot.bot.avatar} ${ui.bot.bot.name}` : 'You') : ui.online?.players[color]?.name ?? COLOR_NAME[color];
 import { pieceUrl } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
 import { applySlides, clearSlides, queueSlide, setSlidesEnabled } from './slides';
@@ -74,6 +75,8 @@ import {
 } from './practice';
 import { BASICS, LESSONS, LESSON_BY_ID, type Lesson, TIERS, type Verdict, afterReply, blackReply, judge, spoiled } from './lessons';
 import { type RankData, coach } from './coach';
+import { engine } from '../bot/engine';
+import { BOTS, BOT_BY_ID, type Bot, chooseMove, pickElo, searchFor, thinkDelay } from '../bot/bots';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
 let droppedByDrag = false;
@@ -125,7 +128,26 @@ const ui = {
   resignArmed: false,
   /** The lesson being played (as White), or null. See "Lessons" below. */
   lesson: null as LessonState | null,
+  /** The game against a bot, or null. See "Bots" below. */
+  bot: null as BotGame | null,
 };
+
+interface BotGame {
+  bot: Bot;
+  /** Its strength this game (inside the bot's range). */
+  elo: number;
+  /** The colour the bot plays. */
+  color: Color;
+  /** What the player picked: their colour, or random. */
+  choice: Color | 'random';
+  /** The position the game started from (for the engine). */
+  fen: string;
+  thinking: boolean;
+  /** The player took a move back: a win then pays no win bonus. */
+  tookBack: boolean;
+  /** The engine couldn't load. */
+  failed: boolean;
+}
 
 interface LessonState {
   lesson: Lesson;
@@ -239,6 +261,7 @@ function onlineReady(): boolean {
 /** May this browser make a real move for `turn` right now? */
 function canMoveNow(turn: Color): boolean {
   if (ui.lesson) return turn === 'w' && !ui.lesson.busy && !ui.lesson.demo && !ui.lesson.finished;
+  if (ui.bot) return turn !== ui.bot.color;
   if (!ui.online) return true; // hotseat
   return ui.myColor === turn && onlineReady();
 }
@@ -246,6 +269,7 @@ function canMoveNow(turn: Color): boolean {
 /** The color that can queue premoves while `turn` is to move, if any. */
 function premoverColor(turn: Color): Color | null {
   if (ui.lesson) return ui.lesson.premoveOpen && !ui.lesson.demo ? 'w' : null;
+  if (ui.bot) return turn === ui.bot.color ? other(ui.bot.color) : null; // while the bot thinks
   if (!ui.online) return other(turn); // hotseat: the side that's waiting
   if (ui.myColor === null || ui.myColor === turn || !onlineReady()) return null;
   return ui.myColor;
@@ -395,8 +419,9 @@ function fillPlayer(el: HTMLElement, color: Color, turn: Color, over: boolean): 
   el.classList.toggle('is-active', !!ui.game && !over && turn === color);
   el.querySelector('.player-name')!.textContent = nameOf(color);
   const info = ui.online?.players[color];
-  el.querySelector('.player-rating')!.textContent =
-    info?.rating !== undefined ? `(${ui.online?.mixed ? 'unranked' : ratingText(info)})` : '';
+  el.querySelector('.player-rating')!.textContent = ui.bot
+    ? color === ui.bot.color ? `(${ui.bot.elo})` : ''
+    : info?.rating !== undefined ? `(${ui.online?.mixed ? 'unranked' : ratingText(info)})` : '';
 
   // Pieces this player has taken from the opponent, biggest first.
   const taken = ui.records
@@ -448,19 +473,25 @@ function renderStatus(turn: Color, status: GameStatus | null): void {
     text.textContent = `${COLOR_NAME[turn]} to move`;
     return;
   }
+  const b = ui.bot;
   switch (status.kind) {
-    case 'playing':
+    case 'playing': {
+      const who = b
+        ? b.failed ? 'The bot couldn’t load (offline?): New game tries again'
+        : turn === b.color ? `${b.bot.name} is thinking…` : 'Your move'
+        : `${COLOR_NAME[turn]} to move`;
       if (status.inCheck) {
         statusEl.classList.add('is-check');
-        text.innerHTML = `${COLOR_NAME[turn]} to move &middot; <em>check!</em>`;
+        text.innerHTML = `${who} &middot; <em>check!</em>`;
       } else {
-        text.textContent = `${COLOR_NAME[turn]} to move`;
+        text.textContent = who;
       }
       break;
+    }
     case 'checkmate':
       statusEl.classList.add('is-over');
       statusEl.dataset.turn = status.winner;
-      text.textContent = `Checkmate · ${COLOR_NAME[status.winner]} wins`;
+      text.textContent = `Checkmate · ${b ? (status.winner === b.color ? `${b.bot.name} wins` : 'you win') : `${COLOR_NAME[status.winner]} wins`}`;
       break;
     case 'stalemate':
       statusEl.classList.add('is-over');
@@ -608,9 +639,10 @@ function renderResult(status: GameStatus | null): void {
     resultEl.hidden = true;
     return;
   }
+  renderBotResult(status);
   if (status.kind === 'checkmate') {
     kicker.textContent = 'Checkmate';
-    title.textContent = `${COLOR_NAME[status.winner]} wins`;
+    title.textContent = ui.bot ? (status.winner === ui.bot.color ? `${ui.bot.bot.name} wins` : 'You win!') : `${COLOR_NAME[status.winner]} wins`;
   } else if (status.kind === 'stalemate') {
     kicker.textContent = 'Stalemate';
     title.textContent = 'Draw';
@@ -619,6 +651,21 @@ function renderResult(status: GameStatus | null): void {
     title.textContent = `By ${drawReasonText(status.reason)}`;
   }
   resultEl.hidden = false;
+}
+
+/** The result card's line in a bot game: the XP, or why there was no win bonus. */
+function renderBotResult(status: GameStatus): void {
+  const b = ui.bot;
+  if (!b) return;
+  const el = resultEl.querySelector<HTMLElement>('.result-rating')!;
+  const won = status.kind === 'checkmate' && status.winner !== b.color;
+  el.hidden = false;
+  el.textContent =
+    ui.records.length < LOCAL_MIN_MOVES ? 'A short game: no XP (games of 10+ moves count).'
+    : won && b.tookBack ? `You took moves back: +${XP_BOT} XP, but no win bonus. Beat ${b.bot.name} without takebacks for +${b.bot.winXp}.`
+    : won ? `You beat ${b.bot.name} (${b.elo})! +${XP_BOT + b.bot.winXp} XP`
+    : status.kind === 'checkmate' ? `+${XP_BOT} XP for the game. New game for a rematch.`
+    : `+${XP_BOT + XP_BOT_DRAW} XP for the draw.`;
 }
 
 function renderPromotion(): void {
@@ -697,6 +744,7 @@ function renderNotice(): void {
 function newGame(): void {
   leaveOnline();
   endLesson();
+  endBot();
   actionErrors = [];
   ui.records = [];
   ui.selected = null;
@@ -722,13 +770,19 @@ function undo(): void {
   const g = ui.game;
   if (!g || ui.records.length === 0 || ui.online || ui.lesson) return;
   actionErrors = [];
+  const b = ui.bot;
+  if (b) {
+    stopBotThinking();
+    b.tookBack = true;
+  }
   try {
-    g.undo();
-    const undone = ui.records.pop();
-    if (undone) {
-      queueMoveSlides(undone.move, true);
-      playSound('move');
-    }
+    // against a bot: back to the player's turn (the bot's reply and the player's move)
+    do {
+      g.undo();
+      const undone = ui.records.pop();
+      if (undone) queueMoveSlides(undone.move, true);
+    } while (b && ui.records.length > 0 && g.turn() === b.color);
+    playSound('move');
   } catch (err) {
     report(err, actionErrors);
   }
@@ -738,6 +792,7 @@ function undo(): void {
   ui.premoves = null;
   ui.resultDismissed = false;
   render();
+  void botTurn(); // (the bot plays White and everything was taken back)
 }
 
 function flip(): void {
@@ -922,8 +977,123 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
   ui.resultDismissed = false;
   render();
   flushPremove();
+  if (ui.bot && !remote) void botTurn();
   if (ui.lesson && !remote) lessonMoved(move, after);
   else if (!ui.lesson) tipsAfterMove(move, after, remote);
+}
+
+// ── Bots ────────────────────────────────────────────────────────────────────
+// Play › Bots: a game against Stockfish (bot/engine.ts) playing as one of the
+// bots in bot/bots.ts. The bot's moves come in like an opponent's
+// (commit(…, { remote: true })), so premoves work while it thinks. Takeback
+// goes back to your turn. Beaten bots are kept in this browser.
+
+/** Your side against the bots (Play › Bots): White, Black or random. */
+let botSide: Color | 'random' = (() => {
+  const v = localStorage.getItem('chess:bot-side');
+  return v === 'w' || v === 'b' ? v : 'random';
+})();
+const beaten = new Set<string>(safe(() => JSON.parse(localStorage.getItem('chess:bots-beaten') || '[]') as string[], []));
+const saveBeaten = () => localStorage.setItem('chess:bots-beaten', JSON.stringify([...beaten]));
+/** Changes whenever a bot's pending move must be dropped (new game, takeback, leaving). */
+let botToken = 0;
+
+function startBot(bot: Bot, choice: Color | 'random'): void {
+  newGame();
+  const you: Color = choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
+  ui.bot = {
+    bot,
+    elo: pickElo(bot),
+    color: other(you),
+    choice,
+    fen: new URLSearchParams(location.search).get('fen') ?? START_FEN,
+    thinking: false,
+    tookBack: false,
+    failed: false,
+  };
+  ui.flipped = you === 'b';
+  engine.newGame();
+  render();
+  void botTurn();
+}
+
+function stopBotThinking(): void {
+  botToken++;
+  engine.cancel();
+  if (ui.bot) ui.bot.thinking = false;
+}
+
+function endBot(): void {
+  if (!ui.bot) return;
+  stopBotThinking();
+  ui.bot = null;
+}
+
+/** If it's the bot's turn: let the engine think, wait a natural moment, then play its move. */
+async function botTurn(): Promise<void> {
+  const b = ui.bot;
+  const g = ui.game;
+  if (!b || !g || b.thinking || gameOver() || safe(() => g.turn(), 'w') !== b.color) return;
+  const token = ++botToken;
+  b.thinking = true;
+  b.failed = false;
+  render();
+  const started = performance.now();
+  const legal = safe(() => g.legalMoves(), [] as Move[]);
+  const status = currentStatus();
+  let uci: string | null = null;
+  try {
+    const lines = await engine.search(b.fen, ui.records.map((r) => moveToUci(r.move)), searchFor(b.elo));
+    if (lines?.length) uci = chooseMove(b.elo, lines, legal.map(moveToUci));
+  } catch (err) {
+    console.error(err);
+    if (token === botToken) b.failed = true;
+  }
+  const wait = thinkDelay(legal.length, status?.kind === 'playing' && status.inCheck) - (performance.now() - started);
+  if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+  if (token !== botToken || ui.bot !== b || ui.game !== g) return; // taken back, or another game
+  b.thinking = false;
+  const move = uci ? findMove(g, uci) : undefined;
+  if (move) commit(move, { remote: true });
+  else render();
+}
+
+/** The Bots screen: a button per bot (✓ once beaten), and your side. */
+function renderBots(): void {
+  const list = document.getElementById('bot-list');
+  if (!list) return;
+  list.replaceChildren(
+    ...BOTS.map((bot, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-choice bot-choice' + (beaten.has(bot.id) ? ' is-beaten' : '');
+      btn.dataset.action = 'menu-bot';
+      btn.dataset.bot = bot.id;
+      if (i < 9) btn.dataset.key = String(i + 1);
+      const name = document.createElement('span');
+      name.className = 'menu-name';
+      const left = document.createElement('span');
+      left.textContent = `${bot.avatar} ${bot.name}${beaten.has(bot.id) ? ' ✓' : ''}`;
+      const right = document.createElement('span');
+      right.className = 'bot-elo';
+      right.textContent = `${bot.elo[0]}–${bot.elo[1]}`;
+      if (i < 9) {
+        const kbd = document.createElement('kbd');
+        kbd.textContent = String(i + 1);
+        right.append(' ', kbd);
+      }
+      name.append(left, right);
+      const about = document.createElement('span');
+      about.className = 'menu-about';
+      about.textContent = `${bot.about} · beat it for +${bot.winXp} XP`;
+      btn.append(name, about);
+      return btn;
+    }),
+  );
+  for (const el of document.querySelectorAll<HTMLElement>('[data-action="bot-side"]')) {
+    el.classList.toggle('is-on', el.dataset.side === botSide);
+    el.setAttribute('aria-pressed', String(el.dataset.side === botSide));
+  }
 }
 
 // ── Lessons ─────────────────────────────────────────────────────────────────
@@ -973,6 +1143,9 @@ const XP_ONLINE = 50;
 const XP_WIN = 100;
 const XP_DRAW = 40;
 const XP_LOCAL = 10;
+/** A bot game of 10+ moves; a draw adds a little, a win the bot's own bonus (bots.ts). */
+const XP_BOT = 30;
+const XP_BOT_DRAW = 20;
 const LOCAL_MIN_MOVES = 10;
 const STEP_PAUSE_MS = 900;
 const RETRY_PAUSE_MS = 1600;
@@ -1334,7 +1507,20 @@ function countGameEnd(): void {
     const g = ui.game;
     if (!g || !isOver(currentStatus()) || countedLocal.has(g) || ui.records.length < LOCAL_MIN_MOVES) return;
     countedLocal.add(g);
-    amount = XP_LOCAL;
+    const b = ui.bot;
+    const st = currentStatus();
+    if (b && st) {
+      const won = st.kind === 'checkmate' && st.winner !== b.color;
+      amount = XP_BOT + (won && !b.tookBack ? b.bot.winXp : st.kind !== 'checkmate' ? XP_BOT_DRAW : 0);
+      counts.botgames = 1;
+      if (won && !b.tookBack) {
+        counts.botwins = 1;
+        beaten.add(b.bot.id);
+        saveBeaten();
+      }
+    } else {
+      amount = XP_LOCAL;
+    }
   }
   const before = shownRank;
   progress.xp += amount;
@@ -1513,6 +1699,7 @@ function clockTip(): void {
 function startOnline(hello: ClientMessage, gameId: string | null): void {
   leaveOnline();
   endLesson();
+  endBot();
   const session: OnlineSession = {
     client: null!,
     gameId,
@@ -1905,6 +2092,22 @@ document.addEventListener('click', (e) => {
       closeMenu();
       newGame();
       break;
+    case 'menu-bots':
+      renderBots();
+      openMenu('bots');
+      break;
+    case 'bot-side':
+      botSide = (actionEl!.dataset.side as Color | 'random') ?? 'random';
+      localStorage.setItem('chess:bot-side', botSide);
+      renderBots();
+      break;
+    case 'menu-bot': {
+      const bot = BOT_BY_ID[actionEl!.dataset.bot ?? ''];
+      if (!bot) break;
+      closeMenu();
+      startBot(bot, botSide);
+      break;
+    }
     case 'menu-online':
       wantRated = actionEl!.dataset.rated === '1';
       document.getElementById('online-title')!.textContent = wantRated ? 'Rated game' : 'Casual game';
@@ -1936,7 +2139,8 @@ document.addEventListener('click', (e) => {
       renderKeys('Back to the default keys.');
       break;
     case 'new':
-      newGame();
+      if (ui.bot) startBot(ui.bot.bot, ui.bot.choice); // a rematch, same colour choice
+      else newGame();
       break;
     case 'undo':
       undo();
