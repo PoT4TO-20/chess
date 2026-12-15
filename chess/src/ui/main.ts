@@ -90,6 +90,7 @@ import {
 import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
 import { BOTS, BOT_BY_ID, type Bot, chooseMove, pickElo, searchFor, thinkDelay } from '../bot/bots';
+import { type Arrow, hasMarks, markColor, marksSvg, newMarks, squareFill, toggleMark } from './marks';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
 let droppedByDrag = false;
@@ -214,6 +215,7 @@ function safe<T>(fn: () => T, fallback: T): T {
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const boardEl = $('#board');
+const marksEl = $('#marks');
 const promotionEl = $('#promotion');
 const promotionColumn = $('.promotion-column');
 const resultEl = $('#result');
@@ -226,6 +228,22 @@ const resultPrimaryBtn = $<HTMLButtonElement>('#result-primary');
 const soundBtn = $<HTMLButtonElement>('[data-action="sound"]');
 const playerTop = $('#player-top');
 const playerBottom = $('#player-bottom');
+
+// ── Arrows and highlighted squares (marks.ts) ───────────────────────────────
+
+let marks = newMarks();
+let marksGame: unknown = null; // a new game starts with a clean board
+/** A right-drag in progress: where it started, where the pointer is, the colour. */
+let drawing: Arrow | null = null;
+
+function renderMarks(): void {
+  marksEl.innerHTML = marksSvg(marks, squareToCell, drawing);
+}
+function clearMarks(): boolean {
+  if (!hasMarks(marks)) return false;
+  marks = newMarks();
+  return true;
+}
 
 // ── Geometry helpers ────────────────────────────────────────────────────────
 
@@ -319,6 +337,11 @@ function render(): void {
   }
 
   const g = ui.game;
+  if (g !== marksGame) {
+    marksGame = g;
+    marks = newMarks();
+    drawing = null;
+  }
   const realBoard = g ? readBoard(g) : new Array<Piece | null>(64).fill(null);
   const board = displayBoard(realBoard);
   const turn: Color = g ? safe(() => g.turn(), 'w') : 'w';
@@ -383,6 +406,11 @@ function render(): void {
       }
 
       if (ui.puzzle?.hint === sq) cell.classList.add('focus');
+      const mark = marks.squares.get(sq);
+      if (mark) {
+        cell.classList.add('marked');
+        cell.style.setProperty('--mark', squareFill(mark));
+      }
 
       if (col === 0) cell.append(coord('rank', String(rank + 1)));
       if (row === 7) cell.append(coord('file', FILES[file]));
@@ -392,6 +420,7 @@ function render(): void {
     }
   }
   boardEl.replaceChildren(...cells);
+  renderMarks();
   applySlides((sq) => boardEl.querySelector<HTMLElement>(`[data-square="${sq}"] .piece`), squareToCell);
 
   renderPlayers(turn, over);
@@ -949,6 +978,7 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
   if (!g) return;
   actionErrors = [];
 
+  if (!remote) clearMarks(); // your move: the plan is done
   let before: Move[] = [];
   let color: Color = 'w';
   try {
@@ -2003,7 +2033,12 @@ function squareFromPoint(x: number, y: number): Square | null {
 }
 
 boardEl.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) {
+    onRightDown(e);
+    return;
+  }
   if (e.button !== 0 || ui.promotion) return;
+  if (clearMarks()) render(); // a left click wipes the arrows
   const cell = (e.target as HTMLElement).closest<HTMLElement>('.sq');
   if (!cell) return;
   const sq = Number(cell.dataset.square);
@@ -2028,13 +2063,36 @@ boardEl.addEventListener('pointerdown', (e) => {
   }
 });
 
-// Right-click on the board cancels all premoves.
-boardEl.addEventListener('contextmenu', (e) => {
+// Right button: cancels premoves if there are any; otherwise click a square to
+// highlight it, or drag to draw an arrow (marks.ts).
+function onRightDown(e: PointerEvent): void {
+  if (press || ui.promotion) return;
+  if (ui.premoves || ui.selectedIsPremove) {
+    clearPremoves();
+    render();
+    return;
+  }
+  const sq = squareFromPoint(e.clientX, e.clientY);
+  if (sq === null) return;
+  drawing = { from: sq, to: sq, color: markColor(e) };
+  boardEl.setPointerCapture(e.pointerId);
   e.preventDefault();
-  if (!ui.premoves && !ui.selectedIsPremove) return;
-  clearPremoves();
-  render();
+}
+boardEl.addEventListener('contextmenu', (e) => e.preventDefault());
+boardEl.addEventListener('pointermove', (e) => {
+  if (!drawing) return;
+  const to = squareFromPoint(e.clientX, e.clientY) ?? drawing.from;
+  if (to === drawing.to) return;
+  drawing.to = to;
+  renderMarks();
 });
+function endDrawing(e: PointerEvent, cancelled: boolean): void {
+  if (!drawing) return;
+  const d = drawing;
+  drawing = null;
+  if (!cancelled) toggleMark(marks, d.from, squareFromPoint(e.clientX, e.clientY) ?? d.to, d.color);
+  render();
+}
 
 boardEl.addEventListener('pointermove', (e) => {
   if (!press) return;
@@ -2094,8 +2152,11 @@ function endPress(e: PointerEvent, cancelled: boolean): void {
     render();
   }
 }
-boardEl.addEventListener('pointerup', (e) => endPress(e, false));
-boardEl.addEventListener('pointercancel', (e) => endPress(e, true));
+boardEl.addEventListener('pointerup', (e) => (e.button === 2 ? endDrawing(e, false) : endPress(e, false)));
+boardEl.addEventListener('pointercancel', (e) => {
+  endDrawing(e, true);
+  endPress(e, true);
+});
 
 // Buttons
 document.addEventListener('click', (e) => {
