@@ -4,8 +4,9 @@
   display: flex; flex-direction: column; gap: 12px; padding: 14px clamp(10px, 3vw, 36px) 20px;
   color: #eef0ff;
   background: radial-gradient(120% 90% at 50% 0%, #2a2160 0%, #120e2e 55%, #07061a 100%);
-  --g-brilliant: #ff3fa4; --g-great: #7c5cff; --g-best: #2fbf71; --g-excellent: #3fb8a0; --g-good: #8aa0b4;
-  --g-inaccuracy: #e8b43a; --g-mistake: #f0803c; --g-miss: #e0567a; --g-blunder: #e5383b; --g-forced: #8d8d8d;
+  /* the usual review colours (as on chess.com): teal, blue, greens, then yellow to red */
+  --g-brilliant: #1baca6; --g-great: #5c8bb0; --g-best: #81b64c; --g-excellent: #96bc4b; --g-good: #97af8b;
+  --g-inaccuracy: #f7c045; --g-mistake: #e58f2a; --g-miss: #ee6b55; --g-blunder: #ca3431; --g-forced: #9e9e9e;
 }
 .review[hidden] { display: none; }
 body.reviewing { overflow: hidden; }
@@ -41,13 +42,15 @@ body.reviewing { overflow: hidden; }
 .rv-sq { position: relative; background: var(--light-sq, #ebecd0); }
 .rv-sq.dark { background: var(--dark-sq, #739552); }
 .rv-sq.lit::before { content: ''; position: absolute; inset: 0; background: rgba(255, 230, 90, 0.42); }
-.rv-sq.lit.g-blunder::before, .rv-sq.lit.g-mistake::before, .rv-sq.lit.g-miss::before { background: rgba(229, 56, 59, 0.38); }
-.rv-sq.lit.g-inaccuracy::before { background: rgba(232, 180, 58, 0.42); }
-.rv-sq.lit.g-brilliant::before { background: rgba(255, 63, 164, 0.36); }
-.rv-sq.lit.g-great::before { background: rgba(124, 92, 255, 0.36); }
-.rv-sq.lit.g-best::before, .rv-sq.lit.g-excellent::before { background: rgba(47, 191, 113, 0.34); }
+/* the move's squares in its grade's own colour (the same as its badge) */
+.rv-sq.lit[class*='g-']::before { background: var(--c); opacity: 0.78; }
 .rv-sq img { position: relative; width: 100%; height: 100%; display: block; pointer-events: none; }
-.rv-arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0.85; }
+.rv-arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.rv-arrow { fill: var(--c); stroke: var(--c); }
+.rv-arrow polygon { stroke: none; }
+.rv-arrow polyline { stroke-linejoin: miter; }
+.rv-arrow.played { opacity: 0.55; }
+.rv-arrow.best { opacity: 0.9; }
 
 /* the grade badge: a little potato-shaped blob, in the grade's colour */
 .rv-badge {

@@ -13,7 +13,7 @@ import {
   type Grade, type GradedMove, type PositionEval,
 } from '../review';
 import type { Color, GameStatus, Move, Piece, Square } from '../types';
-import { marksSvg, type MarkColor } from './marks';
+import { arrowPoints } from './marks';
 import { toSan } from './notation';
 import { pieceUrl } from './pieces';
 
@@ -269,7 +269,19 @@ function gradeAt(i: number): void {
 }
 
 // ── drawing ─────────────────────────────────────────────────────────────────
-const GRADE_COLOR: Partial<Record<Grade, MarkColor>> = { blunder: 'red', mistake: 'red', miss: 'red', inaccuracy: 'orange' };
+/** An arrow in a grade's own colour (review.css: .g-<grade> sets --c), board cells 0–8. */
+function arrowSvg(from: Square, to: Square, grade: Grade, kind: 'played' | 'best'): string {
+  const pts = arrowPoints(from, to, cellOf);
+  const tip = pts[pts.length - 1], prev = pts[pts.length - 2];
+  const len = Math.hypot(tip[0] - prev[0], tip[1] - prev[1]) || 1;
+  const ux = (tip[0] - prev[0]) / len, uy = (tip[1] - prev[1]) / len;
+  const base = [tip[0] - ux * 0.42, tip[1] - uy * 0.42];
+  const f = (n: number) => n.toFixed(3);
+  const shaft = [...pts.slice(0, -1), base].map((p) => `${f(p[0])},${f(p[1])}`).join(' ');
+  const head = [tip, [base[0] - uy * 0.3, base[1] + ux * 0.3], [base[0] + uy * 0.3, base[1] - ux * 0.3]]
+    .map((p) => `${f(p[0])},${f(p[1])}`).join(' ');
+  return `<g class="rv-arrow ${kind} g-${grade}"><polyline points="${shaft}" fill="none" stroke-width="0.19"/><polygon points="${head}"/></g>`;
+}
 
 function squareAt(row: number, col: number): Square {
   const flipped = input?.flipped;
@@ -303,15 +315,15 @@ function show(i: number): void {
   }
   $('.rv-squares').innerHTML = cells.join('');
   // arrows: the move played (coloured by its grade) and the engine's best, when different
-  const arrows: { from: Square; to: Square; color: MarkColor }[] = [];
-  // the move played first, then the engine's best over it
-  if (move) arrows.push({ from: move.from, to: move.to, color: grade ? GRADE_COLOR[grade.grade] ?? 'blue' : 'blue' });
+  // (in the grades' own colours: the move played in its grade's, the best move in Best's)
+  const arrows: string[] = [];
+  if (move && grade) arrows.push(arrowSvg(move.from, move.to, grade.grade, 'played'));
   const before = at > 0 ? evals[at - 1] : null;
   if (move && before?.bestUci && grade && grade.grade !== 'best' && grade.grade !== 'brilliant' && grade.grade !== 'great' && grade.grade !== 'forced') {
     const best = plies[at - 1].legal.find((m) => moveToUci(m) === before.bestUci);
-    if (best) arrows.push({ from: best.from, to: best.to, color: 'green' });
+    if (best) arrows.push(arrowSvg(best.from, best.to, 'best', 'best'));
   }
-  $('.rv-arrows').innerHTML = marksSvg({ arrows, squares: new Map() }, cellOf);
+  $('.rv-arrows').innerHTML = arrows.join('');
   renderEval();
   renderCoach();
   renderMoves();
