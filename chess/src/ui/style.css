@@ -595,13 +595,7 @@ html .coach-h { font-family: var(--font-display); font-weight: 600; letter-spaci
 .rank-line .coach-rankline { font-family: inherit; }
 .rank-line:empty { display: none; }
 .practice-btn[hidden] { display: none; }
-/* a star to collect, and the squares a step is about */
-.sq.star {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23f2b53c' stroke='%237a4e0c' stroke-width='1' d='M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 62%;
-}
+/* Hint: the piece that moves (puzzles) */
 .sq.focus { box-shadow: inset 0 0 0 0.55cqw #4fb3ff; }
 
 /* ── Changing the keys ── */
@@ -692,6 +686,15 @@ kbd {
 .bot-side-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bot-credit { margin: 2px 0 0; font-size: 12px; line-height: 1.4; text-align: center; color: var(--faint); }
 .bot-credit a { color: inherit; }
+/* Play › Puzzles */
+.puzzle-info { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--ink); }
+.puzzle-themes { flex-wrap: wrap; }
+.puzzle-replay { align-self: center; }
+.puzzle-replay.is-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.puzzle-note { margin: 0; padding: 8px 10px; border-radius: 10px; font-size: 13.5px; text-align: center; color: var(--ink); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.pz-done { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--faint); }
+.pz-bar { display: inline-block; width: 90px; height: 6px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.1); }
+.pz-bar span { display: block; height: 100%; background: var(--accent); }
 .menu-name { display: flex; width: 100%; justify-content: space-between; align-items: center; font-size: 18px; font-weight: 700; }
 .menu-about { font-size: 13.5px; opacity: 0.8; }
 .menu-back { width: 100%; height: 42px; margin-top: 2px; }

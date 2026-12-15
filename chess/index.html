@@ -66,7 +66,7 @@
           <p>engine written in TypeScript</p>
         </header>
 
-        <!-- Lessons: the lesson bar goes here (ui/coach.ts, from ui/main.ts) -->
+        <!-- Puzzles: the puzzle bar goes here (ui/coach.ts, from ui/main.ts) -->
         <div id="practice" class="practice"></div>
 
         <div id="notice" class="notice" role="status" hidden></div>
@@ -92,7 +92,7 @@
           </button>
         </div>
         <div id="rank-line" class="rank-line"></div>
-        <button type="button" class="btn btn--ghost practice-btn" data-action="lessons">🎓 Lessons</button>
+        <button type="button" class="btn btn--ghost practice-btn" data-action="puzzles">🧩 Puzzles</button>
 
         <!-- Online play (filled in by ui/online.ts; the lobby is in the menu) -->
         <section class="online" id="online-panel" aria-label="Online play" hidden>
@@ -136,7 +136,7 @@
           <h2 class="menu-title">Chess</h2>
           <div id="menu-rank" class="rank-line"></div>
           <button type="button" class="menu-choice is-main" data-action="menu-go" data-to="play" data-key="1">
-            <span class="menu-name">Play <kbd>1</kbd></span><span class="menu-about">Pass and play, online or lessons</span>
+            <span class="menu-name">Play <kbd>1</kbd></span><span class="menu-about">Bots, pass and play, online or puzzles</span>
           </button>
           <button type="button" class="menu-choice" data-action="menu-go" data-to="colours" data-key="2">
             <span class="menu-name">Board colours <kbd>2</kbd></span><span class="menu-about">Green, brown, blue or grey</span>
@@ -159,8 +159,8 @@
           <button type="button" class="menu-choice" data-action="menu-go" data-to="online" data-key="3">
             <span class="menu-name">Online <kbd>3</kbd></span><span class="menu-about">Rated or casual, against a friend with a link</span>
           </button>
-          <button type="button" class="menu-choice" data-action="lessons" data-key="4">
-            <span class="menu-name">🎓 Lessons <kbd>4</kbd></span><span class="menu-about">Learn the moves and the tricks, step by step</span>
+          <button type="button" class="menu-choice" data-action="puzzles" data-key="4">
+            <span class="menu-name">🧩 Puzzles <kbd>4</kbd></span><span class="menu-about">Find the winning move: thousands of puzzles at your level</span>
           </button>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
@@ -176,6 +176,20 @@
           </div>
           <div id="bot-list" class="bot-list"></div>
           <p class="menu-note bot-credit">The bots are <a href="https://stockfishchess.org" target="_blank" rel="noopener">Stockfish</a> (GPLv3, <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">source</a>) running in your browser, held back to each bot's strength.</p>
+          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen" data-screen="puzzles" hidden>
+          <p class="menu-crumbs">Play › Puzzles</p>
+          <h2 class="menu-title">Puzzles</h2>
+          <p id="puzzle-info" class="puzzle-info"></p>
+          <button type="button" class="menu-choice is-main" data-action="puzzle-start" data-key="1">
+            <span class="menu-name">Start <kbd>1</kbd></span><span class="menu-about">A puzzle near your rating: solve it and your rating goes up</span>
+          </button>
+          <div id="puzzle-themes" class="bot-side puzzle-themes" role="group" aria-label="Theme"></div>
+          <button type="button" class="bot-side-btn puzzle-replay" data-action="puzzle-replay" hidden>Replay completed puzzles</button>
+          <p id="puzzle-note" class="puzzle-note" role="status" hidden></p>
+          <p class="menu-note bot-credit">Puzzles from the <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (public domain), real positions from real games.</p>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 

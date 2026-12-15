@@ -1,13 +1,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Lesson progress: what's kept in this browser, and the messages with the
-//  website the game is embedded in (the same ones Tetris and Minesweeper use):
-//    game → site   {type: 'practice-query'}  {type: 'practice-done'} (Basics done)
-//                  {type: 'lesson-done', id}  {type: 'xp', amount, counts?}
-//    site → game   {type: 'practice-status', done, lessons, xp, games, wins}
-//                  {type: 'open-lessons'} ("Open the lessons" on the game page)
+//  Progress: what's kept in this browser, and the messages with the website
+//  the game is embedded in (the same ones Tetris and Minesweeper use):
+//    game → site   {type: 'practice-query'}  {type: 'practice-done'}
+//                  {type: 'xp', amount, counts?}
+//                  {type: 'puzzles', ids, rating} newly completed puzzles, the puzzle rating
+//    site → game   {type: 'practice-status', done, lessons, xp, games, wins, puzzlesDone, puzzleRating}
+//                  {type: 'open-puzzles'} ("Open the puzzles" on the game page)
+//  (lessons: the ids of the lessons chess once had, finished; their XP stays)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DONE_KEY = 'chess-practice-done'; // the old 4-step practice, or all Basics lessons
+const DONE_KEY = 'chess-practice-done'; // the old 4-step practice, or all Basics lessons (before puzzles)
 const LESSONS_KEY = 'chess-lessons';
 const XP_KEY = 'chess-xp'; // XP from finished games (lessons add theirs on top)
 const GAMES_KEY = 'chess-online-games';
@@ -39,7 +41,6 @@ function list(key: string): string[] {
 }
 
 export const practiceDoneHere = () => get(DONE_KEY) === '1';
-export const markPracticeDone = () => set(DONE_KEY, '1');
 export const savedLessons = () => list(LESSONS_KEY);
 export const saveLessons = (ids: Iterable<string>) => set(LESSONS_KEY, JSON.stringify([...ids].sort()));
 const int = (key: string) => Math.max(0, Math.floor(Number(get(key)) || 0));
@@ -69,13 +70,17 @@ export interface SiteProgress {
   xp: number | null;
   games: number;
   wins: number;
+  /** Completed puzzle ids kept on the account. */
+  puzzlesDone: string[];
+  /** The account's puzzle rating (0: none yet). */
+  puzzleRating: number;
 }
 
 const count = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
 
 function readMessage(
   e: MessageEvent,
-): { type?: string; done?: boolean; lessons?: unknown; xp?: unknown; games?: unknown; wins?: unknown } | null {
+): { type?: string; done?: boolean; lessons?: unknown; xp?: unknown; games?: unknown; wins?: unknown; puzzlesDone?: unknown; puzzleRating?: unknown } | null {
   if (e.origin !== location.origin) return null;
   let data: unknown = e.data;
   if (typeof data === 'string') {
@@ -109,6 +114,8 @@ export function askSite(): Promise<SiteProgress | null> {
         xp: msg.xp === undefined ? null : count(msg.xp),
         games: count(msg.games),
         wins: count(msg.wins),
+        puzzlesDone: Array.isArray(msg.puzzlesDone) ? msg.puzzlesDone.map(String) : [],
+        puzzleRating: count(msg.puzzleRating),
       });
     };
     const timer = setTimeout(() => finish(null), 1500);
@@ -117,10 +124,12 @@ export function askSite(): Promise<SiteProgress | null> {
   });
 }
 
-/** "Open the lessons" from the game page: calls `run` on the message; true if the address asks for it (?lessons). */
-export function onOpenLessons(run: () => void): boolean {
+/** "Open the puzzles" from the game page: calls `run` on the message; true if the address asks for it (?puzzles). */
+export function onOpenPuzzles(run: () => void): boolean {
   window.addEventListener('message', (e) => {
-    if (readMessage(e)?.type === 'open-lessons') run();
+    const type = readMessage(e)?.type;
+    if (type === 'open-puzzles' || type === 'open-lessons') run();
   });
-  return new URLSearchParams(location.search).has('lessons');
+  const q = new URLSearchParams(location.search);
+  return q.has('puzzles') || q.has('lessons');
 }

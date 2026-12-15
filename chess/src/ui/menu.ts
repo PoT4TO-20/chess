@@ -1,19 +1,20 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  The start menu, over the board: Home → Play / Board colours / Settings.
 //
-//  Play › Bots lists the bots (main.ts renderBots, bot/bots.ts).
+//  Play › Bots lists the bots (main.ts renderBots, bot/bots.ts); Play › Puzzles: main.ts renderPuzzleMenu.
 //  Screens are <section class="menu-screen" data-screen="…"> in index.html.
 //  Back (the button or Esc) goes up one level; 1–6 press a screen's numbered
 //  buttons. Board colours and the display settings are kept in this browser
 //  (localStorage "chess:board" and "chess:prefs").
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type MenuScreen = 'home' | 'play' | 'bots' | 'online' | 'online-setup' | 'searching' | 'colours' | 'settings' | 'keys';
+export type MenuScreen = 'home' | 'play' | 'bots' | 'puzzles' | 'online' | 'online-setup' | 'searching' | 'colours' | 'settings' | 'keys';
 
 const PARENT: Record<MenuScreen, MenuScreen | null> = {
   home: null,
   play: 'home',
   bots: 'play',
+  puzzles: 'play',
   online: 'play',
   'online-setup': 'online',
   searching: 'online-setup',

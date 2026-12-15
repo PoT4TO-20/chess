@@ -1,16 +1,14 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Coach: the lessons' look. A TypeScript copy of the website's
+//  Coach: the puzzle bar, the rank cards and tips. A TypeScript copy of the website's
 //  public/games/shared/coach.js (Tetris and Minesweeper use that one): the same
 //  markup and classes, styled by coach.css. Keep the two alike.
 //
-//  coach.init(host)               where the lesson bar goes
-//  coach.bar(data, onAction)      the lesson bar; onAction('demo' | 'restart' | 'exit')
+//  coach.init(host)               where the bar goes
+//  coach.bar(data, onAction)      the puzzle bar; onAction(one of its buttons' ids)
 //  coach.good(text) / bad(text)   a short note in the bar
 //  coach.hideBar()
 //  coach.welcome(data, onAction)  first run: you start as a Sprout; onAction('start' | 'play')
-//  coach.lessons(data, onAction)  the lessons list; onAction('start:<id>' | 'rank' | 'close')
-//  coach.complete(data, onAction) a finished lesson; onAction('next' | 'lessons' | 'play')
-//  coach.rank(data, onAction)     the rank card: XP and the next rank's goals; onAction('close' | 'lessons')
+//  coach.rank(data, onAction)     the rank card: XP and the next rank's goals; onAction('close' | 'puzzles')
 //  coach.rankUp(data, onAction)   "You're a Spud now!"; onAction('close' | 'rank')
 //  coach.rankLine(host, data, onClick)  the rank and XP bar next to the game's buttons
 //  coach.xp(amount)               "+150 XP" after a game
@@ -23,12 +21,15 @@ import './coach.css';
 type Handler = (action: string) => void;
 
 export interface BarData {
-  lesson: string;
-  step: number;
-  steps: number;
+  title: string;
+  /** On the right of the title (e.g. your rating). */
+  side?: string;
+  /** The main line (HTML). */
   goal: string;
-  why?: string;
-  demo: boolean;
+  /** Smaller lines under it (HTML). */
+  lines?: string[];
+  /** Buttons: onAction(id). */
+  actions: { id: string; label: string; main?: boolean; title?: string }[];
 }
 export interface Rank {
   emoji: string;
@@ -41,13 +42,6 @@ export interface RankData {
   next: (Rank & { xp: number | null }) | null;
   goals: { text: string; done: boolean; have?: number; need?: number }[];
 }
-export interface LessonsData {
-  game: string;
-  rank: Rank;
-  next: { id: string; title: string } | null;
-  tiers: { name: string; blurb: string; lessons: { id: string; title: string; done: boolean }[] }[];
-}
-
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const el = (tag: string, cls: string, html?: string): HTMLElement => {
   const e = document.createElement(tag);
@@ -73,7 +67,7 @@ function showBar(d: BarData, onAction: Handler): void {
   if (!bar) {
     bar = el('div', 'coach-bar');
     bar.setAttribute('role', 'region');
-    bar.setAttribute('aria-label', 'Lesson');
+    bar.setAttribute('aria-label', 'Puzzle');
     bar.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-coach]');
       if (b) {
@@ -85,22 +79,18 @@ function showBar(d: BarData, onAction: Handler): void {
     });
     (host ?? document.body).append(bar);
   }
-  const dots = Array.from(
-    { length: d.steps },
-    (_, i) => `<span class="coach-dot${i < d.step - 1 ? ' done' : i === d.step - 1 ? ' on' : ''}"></span>`,
-  ).join('');
   bar.innerHTML = `
     <div class="coach-head">
-      <span class="coach-title">${esc(d.lesson)}</span>
-      <span class="coach-dots" aria-label="Step ${d.step} of ${d.steps}">${dots}</span>
+      <span class="coach-title">${esc(d.title)}</span>
+      ${d.side ? `<span class="coach-side">${d.side}</span>` : ''}
     </div>
     <p class="coach-goal">${d.goal}</p>
-    ${d.why ? `<p class="coach-why"><b>Why:</b> ${d.why}</p>` : ''}
+    ${(d.lines ?? []).map((l) => `<p class="coach-why">${l}</p>`).join('')}
     <p class="coach-note" aria-live="polite"></p>
     <div class="coach-actions">
-      ${d.demo ? '<button type="button" class="coach-btn coach-btn--main" data-coach="demo">▶ Show me</button>' : ''}
-      <button type="button" class="coach-btn" data-coach="restart" title="Restart this step">↺ Restart</button>
-      <button type="button" class="coach-btn" data-coach="exit">✕ Exit</button>
+      ${d.actions
+        .map((a) => `<button type="button" class="coach-btn${a.main ? ' coach-btn--main' : ''}" data-coach="${esc(a.id)}"${a.title ? ` title="${esc(a.title)}"` : ''}>${a.label}</button>`)
+        .join('')}
     </div>`;
   bar.hidden = false;
   bar.classList.remove('coach-bar--good', 'coach-bar--bad');
@@ -169,11 +159,11 @@ function welcome(d: { game: string; ranks: Rank[] }, onAction: Handler): void {
   open(
     `<h2 class="coach-h">Welcome to ${esc(d.game)}!</h2>
      <div class="coach-rank-big" aria-hidden="true">${a.emoji}</div>
-     <p class="coach-sub">You start as a <b>${esc(a.label)}</b>. Earn XP by playing, finish lessons and hit the goals
+     <p class="coach-sub">You start as a <b>${esc(a.label)}</b>. Earn XP by playing, solve puzzles and hit the goals
        to become a <b>${b.emoji} ${esc(b.label)}</b>, then a <b>${c.emoji} ${esc(c.label)}</b>${
          top !== c ? `, and keep climbing all the way to <b>${top.emoji} ${esc(top.label)}</b>` : ''}.</p>
      <div class="coach-col">
-       <button type="button" class="coach-btn coach-btn--main" data-coach="start">Start the first lesson →</button>
+       <button type="button" class="coach-btn coach-btn--main" data-coach="start">Try a puzzle →</button>
        <button type="button" class="coach-btn" data-coach="play">Just play</button>
      </div>`,
     onAction,
@@ -203,7 +193,7 @@ function rank(d: RankData, onAction: Handler): void {
          : '<p class="coach-sub">Top rank! XP keeps counting.</p>'
      }
      <div class="coach-col">
-       <button type="button" class="coach-btn" data-coach="lessons">Lessons</button>
+       <button type="button" class="coach-btn" data-coach="puzzles">🧩 Puzzles</button>
      </div>`,
     onAction,
     `Your ${d.game} rank`,
@@ -247,55 +237,6 @@ function xp(amount: number): void {
   }, 2600);
 }
 
-function lessons(d: LessonsData, onAction: Handler): void {
-  const tiers = d.tiers
-    .map((t) => {
-      const done = t.lessons.filter((l) => l.done).length;
-      const items = t.lessons
-        .map(
-          (l) => `<li><button type="button" class="coach-lesson${l.done ? ' done' : ''}" data-coach="start:${esc(l.id)}">
-            <span class="coach-check" aria-hidden="true">${l.done ? '✓' : ''}</span>${esc(l.title)}${l.done ? '<span class="sr-only"> (done)</span>' : ''}
-          </button></li>`,
-        )
-        .join('');
-      return `<section class="coach-tier">
-        <h3>${esc(t.name)} <span class="coach-count">${done}/${t.lessons.length}</span></h3>
-        ${t.blurb ? `<p class="coach-fine">${esc(t.blurb)}</p>` : ''}
-        <ul>${items}</ul>
-      </section>`;
-    })
-    .join('');
-  open(
-    `<div class="coach-top">
-       <h2 class="coach-h">${esc(d.game)} lessons</h2>
-       <button type="button" class="coach-x" data-coach="close" aria-label="Close">✕</button>
-     </div>
-     <p class="coach-sub">Your rank: <b>${d.rank.emoji} ${esc(d.rank.label)}</b>
-       <button type="button" class="coach-link" data-coach="rank">See goals</button></p>
-     ${d.next ? `<button type="button" class="coach-btn coach-btn--main coach-next" data-coach="start:${esc(d.next.id)}">Next up: ${esc(d.next.title)} →</button>` : ''}
-     ${tiers}`,
-    onAction,
-    `${d.game} lessons`,
-  );
-}
-
-function complete(d: { title: string; next: { title: string } | null; promoted?: Rank | null }, onAction: Handler): void {
-  open(
-    `<div class="coach-done" aria-hidden="true">✓</div>
-     <h2 class="coach-h">Lesson complete!</h2>
-     <p class="coach-sub">${esc(d.title)}</p>
-     ${d.promoted ? `<p class="coach-promoted">${d.promoted.emoji} You're a ${esc(d.promoted.label)} now!</p>` : ''}
-     <div class="coach-col">
-       ${d.next ? `<button type="button" class="coach-btn coach-btn--main" data-coach="next">Next: ${esc(d.next.title)} →</button>` : ''}
-       <button type="button" class="coach-btn" data-coach="lessons">All lessons</button>
-       <button type="button" class="coach-btn" data-coach="play">Play a game</button>
-     </div>`,
-    onAction,
-    'Lesson complete',
-    'complete', // a light backdrop: the board just finished stays in view
-  );
-}
-
 function tip(text: string): void {
   tipEl?.remove();
   const t = el('div', 'coach-tip', `<span aria-hidden="true">💡</span><p>${text}</p><button type="button" aria-label="Hide tip">✕</button>`);
@@ -319,12 +260,10 @@ export const coach = {
   bad: (t: string) => note(t, 'bad'),
   hideBar,
   welcome,
-  lessons,
   rank,
   rankUp,
   rankLine,
   xp,
-  complete,
   close,
   tip,
   hideTip,
