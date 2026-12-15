@@ -35,7 +35,7 @@
 }
 .tb-king { color: var(--accent); font-size: 22px; letter-spacing: 0; filter: drop-shadow(0 0 6px rgba(217, 164, 65, 0.5)); }
 .tb-brand:hover .tb-king { transform: translateY(-1px) rotate(-6deg); }
-.tb-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tb-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tb-tab {
   position: relative;
   height: 36px;
@@ -63,7 +63,7 @@
   box-shadow: 0 0 10px rgba(217, 164, 65, 0.6);
 }
 .tb-tab:focus-visible, .tb-brand:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.topbar .tb-sound { height: 34px; flex: none; }
+.topbar .tb-sound { height: 34px; flex: none; margin-right: auto; } /* the right end stays free: the site's Exit fullscreen sits there */
 
 /* the game sits under the bar */
 body { padding-top: var(--topbar-h); }
@@ -444,3 +444,122 @@ html[data-board='wood'] { --light-sq: #e8c99b; --dark-sq: #a5713f; --light-coord
 }
 html[data-fx='reduced'] .fx-pop { animation-name: fx-fade; }
 @keyframes fx-fade { 0% { opacity: 0; } 15%, 75% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ── The coach's cards (welcome, rank): on the menus' backdrop, under the top bar ── */
+body > .coach-panel {
+  inset: var(--topbar-h) 0 0 0;
+  background:
+    radial-gradient(1100px 700px at 50% 30%, #23302b, transparent 70%),
+    var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.coach-fall { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+body > .coach-panel .coach-card { position: relative; }
+
+/* ── Puzzles: the path, one by one (main.ts renderPath) ── */
+.puzzles-screen .puzzle-info { margin: 0; }
+.pz-wrap {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) minmax(260px, 380px);
+  gap: 28px;
+  align-items: center;
+  width: min(820px, 100%);
+  padding: 18px 26px;
+  border-radius: 18px;
+  background:
+    radial-gradient(420px 380px at 25% 60%, rgba(217, 164, 65, 0.1), transparent 70%),
+    rgba(30, 38, 35, 0.9);
+  border: 1px solid var(--panel-edge);
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.85);
+}
+.pz-path { position: relative; width: 100%; }
+.pz-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pz-line path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; }
+.pz-road { stroke: rgba(236, 230, 216, 0.14); stroke-width: 10; }
+.pz-walked { stroke: rgba(217, 164, 65, 0.55); stroke-width: 4; }
+.pz-node {
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  cursor: pointer;
+  font: 800 15px/1 var(--font-ui);
+  color: var(--ink);
+  background: radial-gradient(circle at 35% 30%, #4a5a52, #2a3530);
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.35), 0 4px 10px rgba(0, 0, 0, 0.45);
+  transition: transform 0.15s;
+}
+.pz-node:hover:not(:disabled), .pz-node:focus-visible { transform: scale(1.12); outline: none; }
+.pz-node b {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 11px;
+  border: 2px solid var(--bg);
+}
+.pz-node.solved { background: radial-gradient(circle at 35% 30%, #f3d58c, #c48a2c); color: #2a1a04; }
+.pz-node.solved b { background: #4caf61; color: #fff; }
+.pz-node.missed { background: radial-gradient(circle at 35% 30%, #6c5a55, #3d3230); color: #e9d9d4; }
+.pz-node.missed b { background: #d0564d; color: #fff; }
+.pz-node.later { cursor: default; opacity: 0.45; background: radial-gradient(circle at 35% 30%, #34413b, #222b27); color: var(--muted); }
+.pz-node.current {
+  width: 64px;
+  height: 64px;
+  font-size: 20px;
+  color: var(--accent-ink);
+  background: radial-gradient(circle at 35% 30%, #ffe3a0, var(--accent));
+  box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.25), 0 0 0 4px rgba(217, 164, 65, 0.3), 0 0 26px rgba(217, 164, 65, 0.55);
+  animation: pz-glow 1.8s ease-in-out infinite;
+  z-index: 2;
+}
+@keyframes pz-glow { 50% { box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.25), 0 0 0 8px rgba(217, 164, 65, 0.18), 0 0 34px rgba(217, 164, 65, 0.7); } }
+/* "you are here": a pawn standing on the next stop */
+.pz-token {
+  position: absolute;
+  left: 50%;
+  bottom: 62%;
+  width: 34px;
+  height: 40px;
+  translate: -50% 0;
+  background: var(--ink);
+  -webkit-mask: var(--piece) center / contain no-repeat;
+  mask: var(--piece) center / contain no-repeat;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+  animation: pz-hop 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes pz-hop { 50% { transform: translateY(-5px); } }
+.pz-side { display: flex; flex-direction: column; gap: 10px; }
+.pz-solve {
+  height: 64px;
+  border: 0;
+  border-radius: 14px;
+  cursor: pointer;
+  font: 800 22px var(--font-ui);
+  color: var(--accent-ink);
+  background: linear-gradient(180deg, #f0c45f, var(--accent));
+  box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.2), 0 10px 24px -10px rgba(217, 164, 65, 0.7);
+  transition: transform 0.12s, filter 0.12s;
+}
+.pz-solve:hover, .pz-solve:focus-visible { filter: brightness(1.07); transform: translateY(-1px); outline: none; }
+.pz-solve:active { transform: translateY(2px); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.2); }
+.pz-solve kbd { font-size: 12px; background: rgba(0, 0, 0, 0.14); color: inherit; border-color: transparent; vertical-align: middle; }
+.pz-solve-about { margin: 0 0 6px; color: var(--muted); font-size: 13.5px; text-align: center; }
+.pz-side .puzzle-themes { justify-content: flex-start; }
+@media (prefers-reduced-motion: reduce) { .pz-node.current, .pz-token { animation: none; } }
+html[data-fx='off'] .pz-node.current, html[data-fx='off'] .pz-token { animation: none; }
+@media (max-width: 720px) {
+  .pz-wrap { grid-template-columns: 1fr; padding: 14px; }
+  .pz-path { max-width: 320px; justify-self: center; }
+}

@@ -116,8 +116,6 @@ interface Faller {
   angle: number;
   alpha: number;
 }
-let raf = 0;
-let fallers: Faller[] = [];
 const images = new Map<string, HTMLImageElement>();
 function image(url: string): HTMLImageElement {
   let img = images.get(url);
@@ -144,10 +142,11 @@ function newFaller(w: number, h: number, anywhere: boolean): Faller {
   };
 }
 
-export function startFall(canvas: HTMLCanvasElement): void {
-  stopFall();
+/** Pieces drifting down on `canvas` until the returned function is called. */
+export function startFall(canvas: HTMLCanvasElement): () => void {
+  let raf = 0;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return () => {};
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const fit = () => {
     canvas.width = canvas.clientWidth * dpr;
@@ -156,7 +155,7 @@ export function startFall(canvas: HTMLCanvasElement): void {
   fit();
   const w = () => canvas.clientWidth;
   const h = () => canvas.clientHeight;
-  fallers = Array.from({ length: 16 }, () => newFaller(w(), h(), true));
+  const fallers = Array.from({ length: 16 }, () => newFaller(w(), h(), true));
   let last = performance.now();
   const draw = (now: number) => {
     if (canvas.width !== canvas.clientWidth * dpr || canvas.height !== canvas.clientHeight * dpr) fit();
@@ -183,9 +182,5 @@ export function startFall(canvas: HTMLCanvasElement): void {
     raf = requestAnimationFrame(draw);
   };
   raf = requestAnimationFrame(draw);
-}
-
-export function stopFall(): void {
-  cancelAnimationFrame(raf);
-  raf = 0;
+  return () => cancelAnimationFrame(raf);
 }
