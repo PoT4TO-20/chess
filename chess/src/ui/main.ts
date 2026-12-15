@@ -78,6 +78,7 @@ import {
   done as puzzlesDone,
   loadIndex,
   pickPuzzle,
+  puzzleGoal,
   puzzleXp,
   ratingAfter,
   saveDone,
@@ -1213,13 +1214,13 @@ function endPuzzle(): void {
   coach.close();
 }
 
-/** The next puzzle near your rating (with the theme picked); none left: back to the Puzzles screen. */
+/** A random next puzzle (with the theme picked); none left: back to the Puzzles screen. */
 async function nextPuzzle(): Promise<void> {
   puzzleNote = '';
   let p: Puzzle | null;
   try {
     puzzleTotal = (await loadIndex()).total;
-    p = await pickPuzzle(puzzleStats.rating, puzzleTheme, puzzleReplay);
+    p = await pickPuzzle(puzzleTheme, puzzleReplay);
   } catch (err) {
     console.error(err);
     puzzleNote = 'Couldn’t load the puzzles (offline?). Try again.';
@@ -1407,8 +1408,8 @@ function renderPuzzleBar(): void {
       : run.state === 'failed'
         ? '✗ Not the move'
         : run.state === 'starting'
-          ? 'Watch the opponent’s move…'
-          : `Find the best move for ${side}`;
+          ? `Watch their move… then: ${puzzleGoal(run.p)}`
+          : `${puzzleGoal(run.p)} · ${side} to play`;
   const lines: string[] = [];
   if (over) {
     const parts: string[] = [];

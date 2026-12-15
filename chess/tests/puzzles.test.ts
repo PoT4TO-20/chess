@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { type PuzzleRow, puzzleProblem } from '../scripts/check_puzzles';
+import { puzzleGoal } from '../src/puzzles';
 
 const dir = fileURLToPath(new URL('../public/puzzles', import.meta.url));
 const files = readdirSync(dir).filter((f: string) => /^b\d\d\.json$/.test(f));
@@ -25,5 +26,17 @@ describe('puzzles', () => {
   it('replays every puzzle with the engine', () => {
     const problems = all.map(puzzleProblem).filter(Boolean);
     expect(problems).toEqual([]);
+  });
+
+  it('tells you what to do in every puzzle', () => {
+    const goals = new Set<string>();
+    for (const [id, fen, moves, rating, themes] of all) {
+      const t = themes ? themes.split(' ') : [];
+      const goal = puzzleGoal({ id, fen, moves: moves.split(' '), rating, themes: t });
+      goals.add(goal);
+      if (t.includes('mate')) expect(goal, id).toMatch(/^Mate in \d$/);
+    }
+    expect([...goals].every((g) => /^(Mate in \d|Win material|Get a winning position|Save the game)$/.test(g))).toBe(true);
+    expect(goals).toContain('Win material');
   });
 });
