@@ -185,18 +185,23 @@
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
-<section class="menu-screen menu-panel" data-screen="puzzles" hidden>
-          <p class="menu-crumbs">Play › Puzzles</p>
+<section class="menu-screen pc-screen puzzles-screen" data-screen="puzzles" hidden>
+          <p class="menu-crumbs">Chess › Puzzles</p>
           <h2 class="menu-title">Puzzles</h2>
           <p id="puzzle-info" class="puzzle-info"></p>
-          <button type="button" class="menu-choice is-main" data-action="puzzle-start" data-key="1">
-            <span class="menu-name">Start <kbd>1</kbd></span><span class="menu-about">A random puzzle: the harder it is, the more your rating goes up</span>
-          </button>
-          <div id="puzzle-themes" class="bot-side puzzle-themes" role="group" aria-label="Theme"></div>
-          <button type="button" class="bot-side-btn puzzle-replay" data-action="puzzle-replay" hidden>Replay completed puzzles</button>
-          <p id="puzzle-note" class="puzzle-note" role="status" hidden></p>
-          <p class="menu-note bot-credit">Puzzles from the <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (public domain), real positions from real games.</p>
-          <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+          <div class="pz-wrap">
+            <div id="pz-path" class="pz-path" aria-label="Your puzzles, one by one"></div>
+            <div class="pz-side">
+              <button type="button" class="pz-solve" data-action="puzzle-start" data-key="1"><span id="pz-solve-text">Solve puzzle 1</span> <kbd>1</kbd></button>
+              <p class="pz-solve-about">One at a time, at random: each says what to find. The harder it is, the more your rating goes up.</p>
+              <p class="skins-h">Practise a theme</p>
+              <div id="puzzle-themes" class="bot-side puzzle-themes" role="group" aria-label="Theme"></div>
+              <button type="button" class="bot-side-btn puzzle-replay" data-action="puzzle-replay" hidden>Replay completed puzzles</button>
+              <p id="puzzle-note" class="puzzle-note" role="status" hidden></p>
+              <p class="menu-note bot-credit">Puzzles from the <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (public domain), real positions from real games.</p>
+            </div>
+          </div>
+          <button type="button" class="menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 
         <section class="menu-screen pc-screen" data-screen="online">

@@ -41,7 +41,7 @@ const ticketOf = (a: Account) => (a.kind === 'signed-in' ? a.ticket : undefined)
 /** A player's name: their account name in online games, the bot and You against a bot, otherwise White/Black. */
 const nameOf = (color: Color) =>
   ui.bot ? (color === ui.bot.color ? `${ui.bot.bot.avatar} ${ui.bot.bot.name}` : 'You') : ui.online?.players[color]?.name ?? COLOR_NAME[color];
-import { PIECE_SETS, pieceSet, pieceUrl, setPieceSet } from './pieces';
+import { PIECE_SETS, outlineUrl, pieceSet, pieceUrl, setPieceSet } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
 import { applySlides, clearSlides, queueSlide, setSlidesEnabled } from './slides';
 import {
@@ -65,7 +65,7 @@ import {
   setBoardColour,
   togglePref,
 } from './menu';
-import { dressButtons, enterScreen, launchFrom, startFall, stopFall } from './menu-art';
+import { dressButtons, enterScreen, launchFrom, startFall } from './menu-art';
 import { GOLD, PIECE_COLORS, burst, popout, shake } from './fx';
 import {
   DAILY_FIRST,
@@ -106,6 +106,9 @@ import {
   done as puzzlesDone,
   loadBand,
   loadIndex,
+  path as puzzlePath,
+  puzzleById,
+  savePath,
   pickPuzzle,
   puzzleGoal,
   puzzleXp,
@@ -215,6 +218,8 @@ interface PuzzleRun {
   xp: number;
   /** A daily puzzle (Daily tab): its day and level (0 easy, 1 medium, 2 hard). Not rated. */
   daily: { day: string; level: number } | null;
+  /** Its place on the path (Puzzles screen, 0 = puzzle 1), or null (a daily). */
+  node: number | null;
 }
 
 // Problems reported by the engine, shown in the notice box.
@@ -1282,10 +1287,10 @@ async function nextPuzzle(): Promise<void> {
     openPuzzles();
     return;
   }
-  startPuzzle(p, false);
+  startPuzzle(p, false, null, puzzlePath.length); // the next step on the path
 }
 
-function startPuzzle(p: Puzzle, retry: boolean, daily: PuzzleRun['daily'] = null): void {
+function startPuzzle(p: Puzzle, retry: boolean, daily: PuzzleRun['daily'] = null, node: number | null = null): void {
   closeMenu();
   coach.close();
   newGame(); // leaves any online game, bot game or puzzle
@@ -1311,6 +1316,7 @@ function startPuzzle(p: Puzzle, retry: boolean, daily: PuzzleRun['daily'] = null
     change: null,
     xp: 0,
     daily,
+    node,
   };
   ui.flipped = solver === 'b';
   clearSlides();
@@ -1369,6 +1375,11 @@ function puzzleOver(run: PuzzleRun, solved: boolean): void {
   const id = run.p.id;
   // the streak: clean solves in a row (not a retry or a replay, no hint)
   const clean = solved && !run.practice && !run.hinted && !run.shown;
+  // a new step on the path: solved or missed, once (a retry doesn't add one)
+  if (run.node !== null && run.node === puzzlePath.length) {
+    puzzlePath.push([id, solved && !run.shown ? 1 : 0, run.p.rating]);
+    savePath();
+  }
   puzzlesSeen.add(id);
   saveSeen();
   if (!run.practice && !(solved && run.hinted) && !run.shown) {
@@ -1428,7 +1439,7 @@ function onPuzzleAction(action: string): void {
   if (action === 'next') {
     if (run.daily) nextDaily(run.daily);
     else void nextPuzzle();
-  } else if (action === 'retry') startPuzzle(run.p, true, run.daily);
+  } else if (action === 'retry') startPuzzle(run.p, true, run.daily, run.node);
   else if (action === 'solution') showSolution(run);
   else if (action === 'hint' && run.state === 'playing' && run.hint === null) {
     const uci = run.p.moves[run.step];
@@ -1515,7 +1526,7 @@ function renderPuzzleBar(): void {
         { id: 'solution', label: 'Show solution' },
         { id: 'exit', label: '✕', title: exitTitle },
       ];
-  const title = run.daily ? `🗓️ Daily · ${LEVELS[run.daily.level].label}` : '🧩 Puzzle';
+  const title = run.daily ? `🗓️ Daily · ${LEVELS[run.daily.level].label}` : run.node !== null ? `🧩 Puzzle ${num(run.node + 1)}` : '🧩 Puzzle';
   const sideHtml = run.daily ? `🔥 <b>${dailyStreak(dailyRec, today())}</b>` : `Rating <b>${puzzleStats.rating}</b>`;
   coach.bar({ title, side: sideHtml, goal, lines: lines.filter(Boolean), actions }, onPuzzleAction);
 }
@@ -1524,6 +1535,9 @@ function renderPuzzleBar(): void {
 function renderPuzzleMenu(): void {
   const info = document.getElementById('puzzle-info');
   if (info) info.innerHTML = `<span>Your rating <b>${puzzleStats.rating}</b></span>${completedHtml()}`;
+  const solve = document.getElementById('pz-solve-text');
+  if (solve) solve.textContent = `Solve puzzle ${num(puzzlePath.length + 1)}`;
+  renderPath();
   const themes = document.getElementById('puzzle-themes');
   if (themes && !themes.childElementCount) {
     themes.replaceChildren(
@@ -1553,6 +1567,54 @@ function renderPuzzleMenu(): void {
     note.textContent = puzzleNote;
     note.hidden = !puzzleNote;
   }
+}
+
+/**
+ * The path: the puzzles you've had, one by one, winding upwards (puzzle 1 at the
+ * bottom), and the next one glowing. A past one plays again (practice).
+ */
+function renderPath(): void {
+  const host = document.getElementById('pz-path');
+  if (!host) return;
+  const cur = puzzlePath.length;
+  const COUNT = 9;
+  const GAP = 54;
+  const H = 40 + GAP * (COUNT - 1) + 56;
+  const first = Math.max(0, cur - 4);
+  const pts: [number, number][] = [];
+  const nodes: string[] = [];
+  for (let k = 0; k < COUNT; k++) {
+    const i = first + k;
+    const x = 50 + 28 * Math.sin(i * 1.05);
+    const y = H - 44 - k * GAP;
+    pts.push([x, y]);
+    const step = puzzlePath[i];
+    const kind = i === cur ? 'current' : step ? (step[1] ? 'solved' : 'missed') : 'later';
+    const what = i === cur ? 'next' : step ? `${step[1] ? 'solved' : 'missed'} · ${step[2]} · play it again` : 'to come';
+    const label = `Puzzle ${num(i + 1)}: ${what}`;
+    const attrs =
+      i === cur ? 'data-action="puzzle-start"' : step ? `data-action="pz-node" data-index="${i}"` : 'disabled tabindex="-1"';
+    nodes.push(
+      `<button type="button" class="pz-node ${kind}" style="left:${x.toFixed(2)}%;top:${y}px" ${attrs} title="${label}" aria-label="${label}">` +
+        `<span>${num(i + 1)}</span>${step ? `<b>${step[1] ? '✓' : '✗'}</b>` : ''}` +
+        (i === cur ? `<i class="pz-token" style="--piece:url(&quot;${outlineUrl('p')}&quot;)"></i>` : '') +
+        `</button>`,
+    );
+  }
+  // a smooth line through the stops (Catmull-Rom as Béziers), in a 100 × H box
+  let d = `M${pts[0][0]} ${pts[0][1]}`;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const [p0, p1, p2, p3] = [pts[Math.max(0, k - 1)], pts[k], pts[k + 1], pts[Math.min(pts.length - 1, k + 2)]];
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += ` C${c1[0].toFixed(2)} ${c1[1].toFixed(1)} ${c2[0].toFixed(2)} ${c2[1].toFixed(1)} ${p2[0].toFixed(2)} ${p2[1]}`;
+  }
+  const doneTo = Math.min(COUNT - 1, cur - first); // the stretch already walked
+  host.style.height = `${H}px`;
+  host.innerHTML =
+    `<svg class="pz-line" viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">` +
+    `<path d="${d}" class="pz-road" /><path d="${d}" class="pz-walked" pathLength="${COUNT - 1}" style="stroke-dasharray:${doneTo} ${COUNT}" /></svg>` +
+    nodes.join('');
 }
 
 function openPuzzles(): void {
@@ -1675,6 +1737,27 @@ function openTabFor(tab: string): void {
   }
 }
 
+let stopMenuFall: () => void = () => {};
+
+// The coach's cards (welcome, rank) sit on the menus' backdrop, pieces drifting down, not on the board.
+new MutationObserver(() => {
+  for (const p of document.querySelectorAll<HTMLElement>('.coach-panel:not(.has-fall)')) {
+    p.classList.add('has-fall');
+    const canvas = document.createElement('canvas');
+    canvas.className = 'coach-fall';
+    canvas.setAttribute('aria-hidden', 'true');
+    p.prepend(canvas);
+    const stop = startFall(canvas);
+    const gone = new MutationObserver(() => {
+      if (!p.isConnected) {
+        stop();
+        gone.disconnect();
+      }
+    });
+    gone.observe(document.body, { childList: true });
+  }
+}).observe(document.body, { childList: true });
+
 // The menus open and close: the backdrop, the buttons, the screens that fill themselves in.
 onScreenOpen((to, from) => {
   const el = document.querySelector<HTMLElement>(`#menu [data-screen="${to}"]`);
@@ -1684,11 +1767,15 @@ onScreenOpen((to, from) => {
     dressButtons(el);
     enterScreen(el);
   }
-  if (from === null) startFall($<HTMLCanvasElement>('#menu-fall'));
+  if (from === null) {
+    stopMenuFall();
+    stopMenuFall = startFall($<HTMLCanvasElement>('#menu-fall'));
+  }
   renderBackCard();
 });
 onMenuClose(() => {
-  stopFall();
+  stopMenuFall();
+  stopMenuFall = () => {};
   renderBackCard();
 });
 setInterval(renderBackStatus, 500);
@@ -2663,6 +2750,18 @@ document.addEventListener('click', (e) => {
     case 'puzzle-start':
       guardLeave(() => void nextPuzzle());
       break;
+    case 'pz-node': {
+      // a puzzle from the path, played again (practice: no rating, no new step)
+      const i = Number(actionEl!.dataset.index);
+      const step = puzzlePath[i];
+      if (!step) break;
+      guardLeave(() =>
+        void puzzleById(step[0], step[2])
+          .then((p) => p && startPuzzle(p, true, null, i))
+          .catch(() => undefined),
+      );
+      break;
+    }
     case 'puzzle-theme':
       puzzleTheme = actionEl!.dataset.theme ?? 'any';
       localStorage.setItem('chess:puzzle-theme', puzzleTheme);

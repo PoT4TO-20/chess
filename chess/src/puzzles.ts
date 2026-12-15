@@ -157,6 +157,28 @@ export const seen = idSet('chess-puzzles-seen');
 export const saveDone = () => set('chess-puzzles-done', [...done].join(','));
 export const saveSeen = () => set('chess-puzzles-seen', [...seen].join(','));
 
+/**
+ * The path (Puzzles screen, like a board game's track): every puzzle you've been
+ * given, in order, one by one: [id, 1 solved / 0 missed, its rating]. Kept in this
+ * browser ("chess-puzzle-path"); the completed ids sync to the account as before.
+ */
+export type PathStep = [id: string, solved: 0 | 1, rating: number];
+export const path: PathStep[] = (() => {
+  try {
+    const d = JSON.parse(get('chess-puzzle-path') ?? '[]');
+    return Array.isArray(d) ? d.filter((x) => Array.isArray(x) && typeof x[0] === 'string') : [];
+  } catch {
+    return [];
+  }
+})();
+export const savePath = () => set('chess-puzzle-path', JSON.stringify(path));
+
+/** A puzzle by id (its rating says which file it's in). */
+export async function puzzleById(id: string, rating: number): Promise<Puzzle | null> {
+  const band = Math.min(LAST_BAND, Math.max(FIRST_BAND, Math.floor(rating / 100)));
+  return (await loadBand(band)).find((p) => p.id === id) ?? null;
+}
+
 export const stats = {
   rating: Number(get('chess-puzzle-rating')) || START_RATING,
   played: Number(get('chess-puzzles-played')) || 0,
