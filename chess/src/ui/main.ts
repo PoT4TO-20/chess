@@ -6,6 +6,8 @@
 
 import './style.css';
 import './menus.css';
+import './review.css';
+import { closeReview, openReview, reviewKey } from './review';
 import { Game } from '../game';
 import { NotImplementedError } from '../todo';
 import { type ChessGame, type Color, type GameStatus, type Move, type Piece, type PieceType, type Square, START_FEN } from '../types';
@@ -262,6 +264,7 @@ const moveListEl = $('#move-list');
 const movesEmptyEl = $('#moves-empty');
 const undoBtn = $<HTMLButtonElement>('[data-action="undo"]');
 const resultPrimaryBtn = $<HTMLButtonElement>('#result-primary');
+const reviewBtn = $<HTMLButtonElement>('#result-review');
 const soundBtn = $<HTMLButtonElement>('[data-action="sound"]');
 const playerTop = $('#player-top');
 const playerBottom = $('#player-bottom');
@@ -649,7 +652,23 @@ function describeResult(r: GameResult): { kicker: string; title: string; status:
   }
 }
 
+/** Open the review (review.ts) of the game on the board, once it's over. */
+function openGameReview(): void {
+  if (!ui.game || ui.puzzle || ui.records.length < 2 || !gameOver()) return;
+  const kicker = resultEl.querySelector('.result-kicker')?.textContent ?? '';
+  const title = resultEl.querySelector('.result-title')?.textContent ?? '';
+  const fen = ui.bot?.fen ?? (ui.online ? START_FEN : new URLSearchParams(location.search).get('fen') ?? START_FEN);
+  openReview({
+    fen,
+    moves: ui.records.map((r) => r.move),
+    names: { w: nameOf('w'), b: nameOf('b') },
+    flipped: ui.flipped,
+    result: [kicker, title].filter(Boolean).join(': ') || 'The battle is over',
+  });
+}
+
 function renderResultButton(): void {
+  reviewBtn.hidden = !ui.game || !!ui.puzzle || ui.records.length < 2;
   const s = ui.online;
   if (!s || s.you === null) {
     resultPrimaryBtn.dataset.action = 'new';
@@ -1760,6 +1779,7 @@ new MutationObserver(() => {
 
 // The menus open and close: the backdrop, the buttons, the screens that fill themselves in.
 onScreenOpen((to, from) => {
+  closeReview();
   const el = document.querySelector<HTMLElement>(`#menu [data-screen="${to}"]`);
   if (to === 'skins') renderSkins();
   if (to === 'daily') void renderDaily();
@@ -2795,6 +2815,9 @@ document.addEventListener('click', (e) => {
       ui.resultDismissed = true;
       render();
       break;
+    case 'review':
+      openGameReview();
+      break;
     case 'result-again':
       ui.resultDismissed = false;
       render();
@@ -2895,8 +2918,14 @@ document.addEventListener('keydown', (e) => {
     closeMenu();
     return;
   }
+  if (reviewKey(e)) return;
   if (menuKey(e)) return;
   if ((e.target as HTMLElement).closest('input, select, textarea')) return;
+  if (keyOf(e) === 'v' && !e.ctrlKey && !e.metaKey && !resultEl.hidden && !reviewBtn.hidden) {
+    e.preventDefault();
+    openGameReview();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && keyOf(e) === 'z') {
     e.preventDefault();
     undo();
