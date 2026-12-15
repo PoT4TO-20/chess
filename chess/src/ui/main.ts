@@ -104,7 +104,6 @@ import {
 } from './practice';
 import {
   type Puzzle,
-  THEMES,
   done as puzzlesDone,
   loadBand,
   loadIndex,
@@ -1266,8 +1265,8 @@ const countedLocal = new WeakSet<object>();
 const tipsSeen = new Set(savedTips());
 
 let puzzleTimer: ReturnType<typeof setTimeout> | undefined;
-/** Play › Puzzles: the theme picked, replaying completed ones, how many there are, a note (offline, none left). */
-let puzzleTheme = localStorage.getItem('chess:puzzle-theme') || 'any';
+/** Play › Puzzles: replaying completed ones, how many there are, a note (offline, none left). Always at random, any theme. */
+localStorage.removeItem('chess:puzzle-theme'); // (a theme picker there once was)
 let puzzleReplay = false;
 let puzzleTotal = 0;
 let puzzleNote = '';
@@ -1285,13 +1284,13 @@ function endPuzzle(): void {
   coach.close();
 }
 
-/** A random next puzzle (with the theme picked); none left: back to the Puzzles screen. */
+/** A random next puzzle; none left: back to the Puzzles screen. */
 async function nextPuzzle(): Promise<void> {
   puzzleNote = '';
   let p: Puzzle | null;
   try {
     puzzleTotal = (await loadIndex()).total;
-    p = await pickPuzzle(puzzleTheme, puzzleReplay);
+    p = await pickPuzzle('any', puzzleReplay);
   } catch (err) {
     console.error(err);
     puzzleNote = 'Couldn’t load the puzzles (offline?). Try again.';
@@ -1302,7 +1301,7 @@ async function nextPuzzle(): Promise<void> {
     puzzleNote =
       puzzlesDone.size >= puzzleTotal
         ? 'You’ve completed every puzzle! More are coming. Meanwhile, Replay completed plays them again.'
-        : 'No puzzles left with this theme. Pick another, or replay completed ones.';
+        : 'No puzzles left. Replay completed ones meanwhile.';
     openPuzzles();
     return;
   }
@@ -1550,31 +1549,13 @@ function renderPuzzleBar(): void {
   coach.bar({ title, side: sideHtml, goal, lines: lines.filter(Boolean), actions }, onPuzzleAction);
 }
 
-/** The Puzzles screen: your rating, completed count, theme, start. */
+/** The Puzzles screen: your rating, completed count, the path, start. */
 function renderPuzzleMenu(): void {
   const info = document.getElementById('puzzle-info');
   if (info) info.innerHTML = `<span>Your rating <b>${puzzleStats.rating}</b></span>${completedHtml()}`;
   const solve = document.getElementById('pz-solve-text');
   if (solve) solve.textContent = `Solve puzzle ${num(puzzlePath.length + 1)}`;
   renderPath();
-  const themes = document.getElementById('puzzle-themes');
-  if (themes && !themes.childElementCount) {
-    themes.replaceChildren(
-      ...THEMES.map((t) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'bot-side-btn';
-        b.dataset.action = 'puzzle-theme';
-        b.dataset.theme = t.id;
-        b.textContent = t.label;
-        return b;
-      }),
-    );
-  }
-  for (const b of document.querySelectorAll<HTMLElement>('[data-action="puzzle-theme"]')) {
-    b.classList.toggle('is-on', b.dataset.theme === puzzleTheme);
-    b.setAttribute('aria-pressed', String(b.dataset.theme === puzzleTheme));
-  }
   const replay = document.querySelector<HTMLElement>('[data-action="puzzle-replay"]');
   if (replay) {
     replay.hidden = puzzlesDone.size === 0;
@@ -2746,6 +2727,8 @@ document.addEventListener('click', (e) => {
       document.getElementById('online-title')!.textContent = wantRated ? 'Rated game' : 'Casual game';
       document.getElementById('online-crumbs')!.textContent = `Online › ${wantRated ? 'Rated' : 'Casual'}`;
       document.getElementById('online-color-label')!.hidden = wantRated;
+      // the account line ("Sign in to play rated games", "Playing as …") is about rated play only
+      document.querySelector('[data-screen="online-setup"]')!.classList.toggle('is-casual', !wantRated);
       document.getElementById('online-go')!.textContent = wantRated ? '🔍 Find opponent' : 'Create game';
       document.getElementById('online-note')!.textContent = wantRated
         ? 'We find someone near your rating who wants the same time control. Colours are random.'
@@ -2782,12 +2765,6 @@ document.addEventListener('click', (e) => {
       );
       break;
     }
-    case 'puzzle-theme':
-      puzzleTheme = actionEl!.dataset.theme ?? 'any';
-      localStorage.setItem('chess:puzzle-theme', puzzleTheme);
-      puzzleNote = '';
-      renderPuzzleMenu();
-      break;
     case 'puzzle-replay':
       puzzleReplay = !puzzleReplay;
       puzzleNote = '';
