@@ -59,23 +59,13 @@ export const reviewOpen = (): boolean => !!root && !root.hidden;
 // ── Potato Larper himself ───────────────────────────────────────────────────
 const LARPER_SVG = `<svg viewBox="0 0 120 120" aria-hidden="true">
   <defs>
-    <radialGradient id="rv-spud" cx="0.38" cy="0.35" r="0.75"><stop offset="0" stop-color="#e8b673"/><stop offset="0.6" stop-color="#b9813f"/><stop offset="1" stop-color="#7c5223"/></radialGradient>
-    <linearGradient id="rv-steel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f6fb"/><stop offset="0.5" stop-color="#aab3c5"/><stop offset="1" stop-color="#6b7488"/></linearGradient>
+    <radialGradient id="rv-spud" cx="0.36" cy="0.32" r="0.78"><stop offset="0" stop-color="#e9bf82"/><stop offset="0.55" stop-color="#c18a48"/><stop offset="1" stop-color="#7f5427"/></radialGradient>
+    <radialGradient id="rv-shine" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fff3d6" stop-opacity="0.75"/><stop offset="1" stop-color="#fff3d6" stop-opacity="0"/></radialGradient>
   </defs>
-  <path d="M95 22l12-12M99 26l-8 8" stroke="#c9a46a" stroke-width="5" stroke-linecap="round"/>
-  <path d="M103 14l-30 58" stroke="#d8c08a" stroke-width="7" stroke-linecap="round"/>
-  <path d="M60 30c26 0 40 20 40 44s-16 40-40 40-42-14-42-40 16-44 42-44z" fill="url(#rv-spud)"/>
-  <g fill="#8a5a28" opacity=".55"><circle cx="36" cy="88" r="3"/><circle cx="80" cy="96" r="2.4"/><circle cx="86" cy="78" r="2"/><circle cx="42" cy="104" r="2"/></g>
-  <path d="M26 52c0-24 16-38 34-38s34 14 34 38c0 4-3 6-6 6H32c-3 0-6-2-6-6z" fill="url(#rv-steel)" stroke="#4d5568" stroke-width="2.5"/>
-  <path d="M60 14v-8M54 6c4-4 8-4 12 0" stroke="#d94a4a" stroke-width="5" stroke-linecap="round" fill="none"/>
-  <path d="M34 46h52" stroke="#4d5568" stroke-width="3"/>
-  <path d="M60 22v24" stroke="#4d5568" stroke-width="2.5"/>
-  <circle cx="47" cy="70" r="6.5" fill="#fff"/><circle cx="74" cy="70" r="6.5" fill="#fff"/>
-  <circle cx="48.5" cy="71" r="3.4" fill="#2a1a0c"/><circle cx="75.5" cy="71" r="3.4" fill="#2a1a0c"/>
-  <circle cx="49.6" cy="69.6" r="1.1" fill="#fff"/><circle cx="76.6" cy="69.6" r="1.1" fill="#fff"/>
-  <path d="M44 63l8 2M78 63l-8 2" stroke="#5b3a17" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M48 86c6 7 18 7 24 0" stroke="#5b3a17" stroke-width="3" fill="none" stroke-linecap="round"/>
-  <path d="M52 81c4-3 12-3 16 0" stroke="#5b3a17" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  <path d="M30 34c14-16 44-18 62-6 16 11 20 31 14 49-7 21-27 33-50 31-22-2-40-15-43-35-2-14 6-28 17-39z" fill="url(#rv-spud)" stroke="#6b4520" stroke-width="1.5"/>
+  <ellipse cx="44" cy="40" rx="17" ry="10" fill="url(#rv-shine)" transform="rotate(-25 44 40)"/>
+  <g fill="#8a5a28" opacity=".6"><ellipse cx="72" cy="46" rx="2.6" ry="1.8"/><ellipse cx="40" cy="74" rx="2.2" ry="1.6"/><ellipse cx="86" cy="80" rx="2.4" ry="1.7"/><ellipse cx="60" cy="96" rx="2" ry="1.4"/><ellipse cx="28" cy="56" rx="1.8" ry="1.3"/></g>
+  <g fill="#f0cf9c" opacity=".45"><circle cx="73" cy="45" r="0.9"/><circle cx="41" cy="73" r="0.8"/><circle cx="87" cy="79" r="0.8"/></g>
 </svg>`;
 
 function build(): void {
@@ -445,11 +435,10 @@ function renderAccuracy(): void {
   const card = (c: Color) =>
     `<div class="rv-card ${c}"><span class="rv-name">${esc(input!.names[c])}</span>` +
     `<span class="rv-pct">${acc[c] === null ? '—' : acc[c]!.toFixed(1)}${acc[c] === null ? '' : '<small>%</small>'}</span><span class="rv-sub">accuracy${done ? '' : ' (so far)'}</span></div>`;
-  const table = shown
-    .filter((g) => cnt.w[g] || cnt.b[g])
+  const table = (cnt.w.forced || cnt.b.forced ? [...shown, 'forced' as Grade] : shown)
     .map((g) => `<tr><td>${cnt.w[g]}</td><td><b class="rv-dot g-${g}">${GRADE_INFO[g].symbol}</b> ${GRADE_INFO[g].label}</td><td>${cnt.b[g]}</td></tr>`)
     .join('');
-  $('.rv-acc').innerHTML = `<div class="rv-cards">${card('w')}${card('b')}</div>` + (table ? `<table class="rv-counts">${table}</table>` : '');
+  $('.rv-acc').innerHTML = `<div class="rv-cards">${card('w')}${card('b')}</div>` + `<table class="rv-counts">${table}</table>`;
 }
 
 function renderProgress(): void {
