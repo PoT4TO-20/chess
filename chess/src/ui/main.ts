@@ -8,6 +8,7 @@ import './style.css';
 import './menus.css';
 import './review.css';
 import { closeReview, openReview, reviewKey } from './review';
+import { movesOf, savedGames, saveGame } from './history';
 import { Game } from '../game';
 import { NotImplementedError } from '../todo';
 import { type ChessGame, type Color, type GameStatus, type Move, type Piece, type PieceType, type Square, START_FEN } from '../types';
@@ -651,18 +652,55 @@ function describeResult(r: GameResult): { kicker: string; title: string; status:
   }
 }
 
+/** Where the game on the board started. */
+function gameStartFen(): string {
+  return ui.bot?.fen ?? (ui.online ? START_FEN : new URLSearchParams(location.search).get('fen') ?? START_FEN);
+}
+
+/** "Checkmate: You win!" for the game on the board, once it's over. */
+function resultLine(): string {
+  const r = ui.online?.result;
+  if (r) {
+    const t = describeResult(r);
+    return `${t.kicker}: ${t.title}`;
+  }
+  const st = currentStatus();
+  if (!st || st.kind === 'playing') return 'The battle is over';
+  if (st.kind === 'checkmate')
+    return `Checkmate: ${ui.bot ? (st.winner === ui.bot.color ? `${ui.bot.bot.name} wins` : 'You win!') : `${COLOR_NAME[st.winner]} wins`}`;
+  if (st.kind === 'stalemate') return 'Stalemate: Draw';
+  return `Draw: By ${drawReasonText(st.reason)}`;
+}
+
+/** Keep the game that just ended for the Review tab (history.ts). */
+function rememberGame(): void {
+  const g = ui.game;
+  if (!g || ui.puzzle || ui.records.length < 2 || !gameOver()) return;
+  const s = ui.online;
+  if (s && (!s.result || s.result.reason === 'aborted')) return;
+  const fen = gameStartFen();
+  const moves = ui.records.map((r) => moveToUci(r.move));
+  saveGame({
+    id: s?.gameId ?? `${fen}|${moves.join(' ')}`,
+    at: Date.now(),
+    kind: s ? 'online' : ui.bot ? 'bot' : 'local',
+    fen,
+    moves,
+    names: { w: nameOf('w'), b: nameOf('b') },
+    result: resultLine(),
+    flipped: ui.flipped,
+  });
+}
+
 /** Open the review (review.ts) of the game on the board, once it's over. */
 function openGameReview(): void {
   if (!ui.game || ui.puzzle || ui.records.length < 2 || !gameOver()) return;
-  const kicker = resultEl.querySelector('.result-kicker')?.textContent ?? '';
-  const title = resultEl.querySelector('.result-title')?.textContent ?? '';
-  const fen = ui.bot?.fen ?? (ui.online ? START_FEN : new URLSearchParams(location.search).get('fen') ?? START_FEN);
   openReview({
-    fen,
+    fen: gameStartFen(),
     moves: ui.records.map((r) => r.move),
     names: { w: nameOf('w'), b: nameOf('b') },
     flipped: ui.flipped,
-    result: [kicker, title].filter(Boolean).join(': ') || 'The battle is over',
+    result: resultLine(),
   });
 }
 
@@ -715,6 +753,7 @@ function renderRatingChange(): void {
 
 function renderResult(status: GameStatus | null): void {
   countGameEnd();
+  rememberGame();
   const kicker = resultEl.querySelector('.result-kicker')!;
   const title = resultEl.querySelector('.result-title')!;
   renderResultButton();
@@ -1727,6 +1766,7 @@ function openTabFor(tab: string): void {
     case 'daily':
       openDaily(true);
       return;
+    case 'review':
     case 'play':
     case 'skins':
     case 'settings':
@@ -1764,6 +1804,7 @@ onScreenOpen((to, from) => {
   const el = document.querySelector<HTMLElement>(`#menu [data-screen="${to}"]`);
   if (to === 'skins') renderSkins();
   if (to === 'daily') void renderDaily();
+  if (to === 'review') renderGameList();
   if (el) {
     dressButtons(el);
     enterScreen(el);
@@ -1780,6 +1821,40 @@ onMenuClose(() => {
   renderBackCard();
 });
 setInterval(renderBackStatus, 500);
+
+// ── Review: your finished games (history.ts) ────────────────────────────────
+
+const KIND_NAME = { local: 'Pass and play', bot: 'Bot', online: 'Online' } as const;
+
+function renderGameList(): void {
+  const host = document.getElementById('game-list');
+  if (!host) return;
+  const games = savedGames();
+  if (!games.length) {
+    host.innerHTML = '<p class="gl-empty">No finished games yet. Play one to the end (local, bot or online) and it shows up here.</p>';
+    return;
+  }
+  host.innerHTML = games
+    .map((g, i) => {
+      const when = new Date(g.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      const n = Math.ceil(g.moves.length / 2);
+      return (
+        `<button type="button" class="gl-row" data-action="review-game" data-i="${i}">` +
+        `<span class="gl-who">${escapeHtml(g.names.w)} <i>vs</i> ${escapeHtml(g.names.b)}</span>` +
+        `<span class="gl-res">${escapeHtml(g.result)}</span>` +
+        `<span class="gl-meta">${KIND_NAME[g.kind] ?? ''} · ${n} move${n === 1 ? '' : 's'} · ${escapeHtml(when)}</span>` +
+        `</button>`
+      );
+    })
+    .join('');
+}
+
+function reviewSaved(i: number): void {
+  const g = savedGames()[i];
+  const moves = g && movesOf(g);
+  if (!g || !moves) return;
+  openReview({ fen: g.fen, moves, names: g.names, flipped: g.flipped, result: g.result });
+}
 
 // ── Daily puzzles (daily.ts) ────────────────────────────────────────────────
 
@@ -2794,6 +2869,9 @@ document.addEventListener('click', (e) => {
       break;
     case 'review':
       openGameReview();
+      break;
+    case 'review-game':
+      reviewSaved(Number(actionEl!.dataset.i));
       break;
     case 'result-again':
       ui.resultDismissed = false;

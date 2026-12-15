@@ -1,6 +1,6 @@
 /* Game review (src/ui/review.ts): a full-window screen under the top bar. */
 .review {
-  position: fixed; inset: var(--topbar-h, 48px) 0 0 0; z-index: 40; overflow: auto;
+  position: fixed; inset: var(--topbar-h, 48px) 0 0 0; z-index: 46; overflow: auto;
   display: flex; flex-direction: column; gap: 12px; padding: 14px clamp(10px, 3vw, 36px) 20px;
   color: #eef0ff;
   background: radial-gradient(120% 90% at 50% 0%, #2a2160 0%, #120e2e 55%, #07061a 100%);
