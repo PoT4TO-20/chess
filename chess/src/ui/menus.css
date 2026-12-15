@@ -563,3 +563,6 @@ html[data-fx='off'] .pz-node.current, html[data-fx='off'] .pz-token { animation:
   .pz-wrap { grid-template-columns: 1fr; padding: 14px; }
   .pz-path { max-width: 320px; justify-self: center; }
 }
+
+/* Online › Casual: no account line (signing in is only for rated games) */
+.menu-screen.is-casual .online-rated { display: none !important; }
