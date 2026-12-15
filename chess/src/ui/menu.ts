@@ -19,6 +19,7 @@ export type MenuScreen =
   | 'bots'
   | 'puzzles'
   | 'daily'
+  | 'review'
   | 'online'
   | 'online-setup'
   | 'searching'
@@ -32,6 +33,7 @@ const PARENT: Record<MenuScreen, MenuScreen | null> = {
   bots: 'play',
   puzzles: 'home',
   daily: 'home',
+  review: 'home',
   online: 'play',
   'online-setup': 'online',
   searching: 'online-setup',
@@ -50,6 +52,7 @@ const TAB: Record<MenuScreen, string> = {
   searching: 'play',
   puzzles: 'puzzles',
   daily: 'daily',
+  review: 'review',
   skins: 'skins',
   settings: 'settings',
   keys: 'settings',
