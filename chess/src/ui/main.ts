@@ -60,8 +60,7 @@ import { type SoundKind, isMuted, playSound, setMuted, unlockAudio } from './sou
 import { KEY_ACTIONS, type KeyAction, actionFor, bindKey, bindings, keyName, keyOf, resetKeys } from './keys';
 import {
   askSite,
-  markPracticeDone,
-  onOpenLessons,
+  onOpenPuzzles,
   practiceDoneHere,
   markWelcomed,
   saveLessons,
@@ -73,7 +72,21 @@ import {
   tellSite,
   welcomedHere,
 } from './practice';
-import { BASICS, LESSONS, LESSON_BY_ID, type Lesson, TIERS, type Verdict, afterReply, blackReply, judge, spoiled } from './lessons';
+import {
+  type Puzzle,
+  THEMES,
+  done as puzzlesDone,
+  loadIndex,
+  pickPuzzle,
+  puzzleXp,
+  ratingAfter,
+  saveDone,
+  saveSeen,
+  saveStats as savePuzzleStats,
+  seen as puzzlesSeen,
+  stats as puzzleStats,
+  themeName,
+} from '../puzzles';
 import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
 import { BOTS, BOT_BY_ID, type Bot, chooseMove, pickElo, searchFor, thinkDelay } from '../bot/bots';
@@ -126,8 +139,8 @@ const ui = {
   online: null as OnlineSession | null,
   /** Resign needs a second click to confirm. */
   resignArmed: false,
-  /** The lesson being played (as White), or null. See "Lessons" below. */
-  lesson: null as LessonState | null,
+  /** The puzzle being played, or null. See "Puzzles" below. */
+  puzzle: null as PuzzleRun | null,
   /** The game against a bot, or null. See "Bots" below. */
   bot: null as BotGame | null,
 };
@@ -149,24 +162,26 @@ interface BotGame {
   failed: boolean;
 }
 
-interface LessonState {
-  lesson: Lesson;
-  /** The step (0-based). */
-  index: number;
-  /** White moves played in this step. */
-  whiteMoves: number;
-  /** Stars still to collect (square names). */
-  stars: Set<string>;
-  /** The board is waiting: Black is answering, or the step just ended. */
-  busy: boolean;
-  /** Black is thinking in a premove step: White may queue a premove. */
-  premoveOpen: boolean;
-  /** The move being judged came from a premove. */
-  viaPremove: boolean;
-  /** "Show me" is playing: White's moves still to come. */
-  demo: string[] | null;
-  /** The lesson is finished (the "Lesson complete" card is up). */
-  finished: boolean;
+interface PuzzleRun {
+  p: Puzzle;
+  /** The index in p.moves of the next move to be played. */
+  step: number;
+  /** The side you play. */
+  solver: Color;
+  state: 'starting' | 'playing' | 'solved' | 'failed';
+  /** A wrong move is still on the board (taken back in a moment). */
+  wrong: boolean;
+  /** The square Hint marks now, or null (cleared once that move is played). */
+  hint: Square | null;
+  /** Hint was used: a solve then doesn't raise the rating and pays half XP. */
+  hinted: boolean;
+  /** Show solution is playing (or played). */
+  shown: boolean;
+  /** Not rated: a retry, or a puzzle you've been given before. */
+  practice: boolean;
+  /** The rating change, once it's over (null: not rated). */
+  change: number | null;
+  xp: number;
 }
 
 // Problems reported by the engine, shown in the notice box.
@@ -260,7 +275,7 @@ function onlineReady(): boolean {
 
 /** May this browser make a real move for `turn` right now? */
 function canMoveNow(turn: Color): boolean {
-  if (ui.lesson) return turn === 'w' && !ui.lesson.busy && !ui.lesson.demo && !ui.lesson.finished;
+  if (ui.puzzle) return ui.puzzle.state === 'playing' && !ui.puzzle.wrong && turn === ui.puzzle.solver;
   if (ui.bot) return turn !== ui.bot.color;
   if (!ui.online) return true; // hotseat
   return ui.myColor === turn && onlineReady();
@@ -268,7 +283,7 @@ function canMoveNow(turn: Color): boolean {
 
 /** The color that can queue premoves while `turn` is to move, if any. */
 function premoverColor(turn: Color): Color | null {
-  if (ui.lesson) return ui.lesson.premoveOpen && !ui.lesson.demo ? 'w' : null;
+  if (ui.puzzle) return null;
   if (ui.bot) return turn === ui.bot.color ? other(ui.bot.color) : null; // while the bot thinks
   if (!ui.online) return other(turn); // hotseat: the side that's waiting
   if (ui.myColor === null || ui.myColor === turn || !onlineReady()) return null;
@@ -367,11 +382,7 @@ function render(): void {
         cell.append(marker);
       }
 
-      if (ui.lesson) {
-        const name = squareName(sq);
-        if (ui.lesson.stars.has(name)) cell.classList.add('star');
-        if (lessonStep()?.focus?.includes(name)) cell.classList.add('focus');
-      }
+      if (ui.puzzle?.hint === sq) cell.classList.add('focus');
 
       if (col === 0) cell.append(coord('rank', String(rank + 1)));
       if (row === 7) cell.append(coord('file', FILES[file]));
@@ -386,14 +397,14 @@ function render(): void {
   renderPlayers(turn, over);
   renderStatus(turn, status);
   renderMoves();
-  renderLessonButton();
+  renderPuzzleButton();
   renderResult(status);
   renderPromotion();
   renderNotice();
   renderOnlinePanel(ui.online, ui.resignArmed);
   renderClocks(ui.online);
 
-  undoBtn.disabled = !g || ui.records.length === 0 || ui.online !== null || ui.lesson !== null;
+  undoBtn.disabled = !g || ui.records.length === 0 || ui.online !== null || ui.puzzle !== null;
   undoBtn.title = ui.online ? 'Undo is off in online games' : 'Undo (Ctrl+Z)';
   soundBtn.setAttribute('aria-pressed', String(!isMuted()));
   soundBtn.classList.toggle('is-muted', isMuted());
@@ -627,7 +638,7 @@ function renderResult(status: GameStatus | null): void {
   const onlineResult = ui.online?.result;
   // Show board hid the result: a button brings it back
   const finished = !!onlineResult || (!!status && status.kind !== 'playing');
-  document.getElementById('result-again')!.hidden = !(finished && ui.resultDismissed && !ui.lesson);
+  document.getElementById('result-again')!.hidden = !(finished && ui.resultDismissed && !ui.puzzle);
   if (onlineResult && !ui.resultDismissed) {
     const text = describeResult(onlineResult);
     kicker.textContent = text.kicker;
@@ -635,7 +646,7 @@ function renderResult(status: GameStatus | null): void {
     resultEl.hidden = false;
     return;
   }
-  if (!status || status.kind === 'playing' || ui.resultDismissed || ui.lesson) {
+  if (!status || status.kind === 'playing' || ui.resultDismissed || ui.puzzle) {
     resultEl.hidden = true;
     return;
   }
@@ -743,7 +754,7 @@ function renderNotice(): void {
 
 function newGame(): void {
   leaveOnline();
-  endLesson();
+  endPuzzle();
   endBot();
   actionErrors = [];
   ui.records = [];
@@ -768,7 +779,7 @@ function newGame(): void {
 
 function undo(): void {
   const g = ui.game;
-  if (!g || ui.records.length === 0 || ui.online || ui.lesson) return;
+  if (!g || ui.records.length === 0 || ui.online || ui.puzzle) return;
   actionErrors = [];
   const b = ui.bot;
   if (b) {
@@ -911,7 +922,6 @@ function flushPremove(): void {
   if (pending.queue.length === 0) ui.premoves = null;
   const move = legalFrom(next.from).find((m) => m.to === next.to && m.promotion === next.promotion);
   if (move) {
-    if (ui.lesson) ui.lesson.viaPremove = true;
     commit(move, { animate: false }); // already drawn on its premove square
   } else {
     ui.premoves = null; // the position changed under it: drop the whole queue
@@ -978,8 +988,8 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
   render();
   flushPremove();
   if (ui.bot && !remote) void botTurn();
-  if (ui.lesson && !remote) lessonMoved(move, after);
-  else if (!ui.lesson) tipsAfterMove(move, after, remote);
+  if (ui.puzzle && !remote) puzzleMoved(move, after);
+  else if (!ui.puzzle) tipsAfterMove(move, after, remote);
 }
 
 // ── Bots ────────────────────────────────────────────────────────────────────
@@ -1096,19 +1106,20 @@ function renderBots(): void {
   }
 }
 
-// ── Lessons ─────────────────────────────────────────────────────────────────
-// The tutorials (ui/lessons.ts has their positions and goals), played as White.
-// Each step waits for what it asks; a wrong move is taken back. Black answers
-// by itself. "Show me" plays the step first. Finished lessons, XP and the rank
-// goals are kept in this browser and, through the website, on the player's
-// account. The look (bar, lists, cards, tips) is ui/coach.ts.
+// ── Puzzles ─────────────────────────────────────────────────────────────────
+// Play › Puzzles (src/puzzles.ts): positions from the Lichess puzzle database.
+// The opponent's move plays itself, then you find the solution, and the
+// opponent answers each right move. A wrong move ends it (and is taken back).
+// Your puzzle rating moves with each new puzzle; completed ones (solved without
+// Show solution) are kept in this browser and, through the website, on your
+// account. The bar in the side panel is ui/coach.ts.
 
 const lessonHost = $('#practice');
 coach.init(lessonHost);
 
 // ── Ranks ──
 // Everyone starts as a Sprout and earns Spud, Hot Potato and up to Cosmic Tater, by meeting every
-// goal of the rank: lessons, online games and XP. The rank is never stored or
+// goal of the rank: puzzles, online games and XP. The rank is never stored or
 // picked: rank() works it out. Keep in step with the website's src/lessons.js.
 const RANKS = [
   { emoji: '🌱', label: 'Sprout' },
@@ -1120,23 +1131,20 @@ const RANKS = [
   { emoji: '🛰️', label: 'Spudnik' },
   { emoji: '🌌', label: 'Cosmic Tater' },
 ];
-type Goal = { tier: Lesson['tier'] } | { key: 'games' | 'wins'; need: number; text: string } | { xp: number };
+type GoalKey = 'games' | 'wins' | 'puzzles';
+type Goal = { key: GoalKey; need: number; text: string } | { xp: number };
+const PUZZLES = 'Puzzles solved';
 const RANK_GOALS: Goal[][] = [
-  [{ tier: 'basics' }, { key: 'games', need: 5, text: 'Online games finished' }, { xp: 750 }],
-  [{ tier: 'smarter' }, { key: 'games', need: 25, text: 'Online games finished' }, { key: 'wins', need: 10, text: 'Online wins' }, { xp: 5000 }],
-  [{ tier: 'advanced' }, { key: 'games', need: 50, text: 'Online games finished' }, { key: 'wins', need: 25, text: 'Online wins' }, { xp: 10_000 }],
-  [{ key: 'games', need: 100, text: 'Online games finished' }, { key: 'wins', need: 50, text: 'Online wins' }, { xp: 20_000 }],
-  [{ key: 'games', need: 200, text: 'Online games finished' }, { key: 'wins', need: 100, text: 'Online wins' }, { xp: 35_000 }],
-  [{ key: 'games', need: 350, text: 'Online games finished' }, { key: 'wins', need: 175, text: 'Online wins' }, { xp: 60_000 }],
-  [{ key: 'games', need: 500, text: 'Online games finished' }, { key: 'wins', need: 250, text: 'Online wins' }, { xp: 100_000 }],
+  [{ key: 'puzzles', need: 10, text: PUZZLES }, { key: 'games', need: 5, text: 'Online games finished' }, { xp: 750 }],
+  [{ key: 'puzzles', need: 50, text: PUZZLES }, { key: 'games', need: 25, text: 'Online games finished' }, { key: 'wins', need: 10, text: 'Online wins' }, { xp: 5000 }],
+  [{ key: 'puzzles', need: 150, text: PUZZLES }, { key: 'games', need: 50, text: 'Online games finished' }, { key: 'wins', need: 25, text: 'Online wins' }, { xp: 10_000 }],
+  [{ key: 'puzzles', need: 300, text: PUZZLES }, { key: 'games', need: 100, text: 'Online games finished' }, { key: 'wins', need: 50, text: 'Online wins' }, { xp: 20_000 }],
+  [{ key: 'puzzles', need: 500, text: PUZZLES }, { key: 'games', need: 200, text: 'Online games finished' }, { key: 'wins', need: 100, text: 'Online wins' }, { xp: 35_000 }],
+  [{ key: 'puzzles', need: 750, text: PUZZLES }, { key: 'games', need: 350, text: 'Online games finished' }, { key: 'wins', need: 175, text: 'Online wins' }, { xp: 60_000 }],
+  [{ key: 'puzzles', need: 1000, text: PUZZLES }, { key: 'games', need: 500, text: 'Online games finished' }, { key: 'wins', need: 250, text: 'Online wins' }, { xp: 100_000 }],
 ];
-const TIER_NAMES: Record<string, string> = { basics: 'Basics', smarter: 'Play smarter', advanced: 'Advanced' };
-/** Which tiers each rank is pointed to first (from Hot Potato on: Advanced first). */
-const RANK_TIERS: Lesson['tier'][][] = [
-  ['basics', 'smarter', 'advanced'],
-  ['smarter', 'advanced', 'basics'],
-  ...RANKS.slice(2).map((): Lesson['tier'][] => ['advanced', 'smarter', 'basics']),
-];
+/** The lessons chess once had: those finished still pay their XP and count as solved puzzles. */
+const RETIRED_LESSONS = ['moves', 'check', 'mate', 'castle', 'enpassant', 'promotion', 'draws', 'opening', 'hanging', 'fork', 'pin', 'skewer', 'qmate', 'rmate', 'clocks'];
 const LESSON_XP = 50;
 /** XP from games: an online game, and on top for a win or a draw; a local game of 10+ moves. */
 const XP_ONLINE = 50;
@@ -1147,10 +1155,8 @@ const XP_LOCAL = 10;
 const XP_BOT = 30;
 const XP_BOT_DRAW = 20;
 const LOCAL_MIN_MOVES = 10;
-const STEP_PAUSE_MS = 900;
-const RETRY_PAUSE_MS = 1600;
 
-const lessonsDone = new Set(savedLessons().filter((id) => id in LESSON_BY_ID));
+const lessonsDone = new Set(savedLessons().filter((id) => RETIRED_LESSONS.includes(id)));
 const progress = savedProgress();
 /** The rank the page shows: a higher rank() is a rank-up to announce. */
 let shownRank = 0;
@@ -1158,285 +1164,311 @@ let shownRank = 0;
 const counted = new Set<string>();
 const countedLocal = new WeakSet<object>();
 const tipsSeen = new Set(savedTips());
-let lessonTimer: ReturnType<typeof setTimeout> | undefined;
-let demoTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Leave the lesson (if any) without touching the board. */
-function endLesson(): void {
-  if (!ui.lesson) return;
-  ui.lesson = null;
-  clearTimeout(lessonTimer);
-  clearTimeout(demoTimer);
+let puzzleTimer: ReturnType<typeof setTimeout> | undefined;
+/** Play › Puzzles: the theme picked, replaying completed ones, how many there are, a note (offline, none left). */
+let puzzleTheme = localStorage.getItem('chess:puzzle-theme') || 'any';
+let puzzleReplay = false;
+let puzzleTotal = 0;
+let puzzleNote = '';
+
+const num = (n: number) => n.toLocaleString('en-US');
+
+/** Leave the puzzle (if any) without touching the board. */
+function endPuzzle(): void {
+  if (!ui.puzzle) return;
+  ui.puzzle = null;
+  clearTimeout(puzzleTimer);
   coach.hideBar();
   coach.close();
 }
 
-function lessonStep() {
-  const l = ui.lesson;
-  return l ? l.lesson.steps[l.index] : null;
-}
-
-function startLesson(id: string): void {
-  const lesson = LESSON_BY_ID[id];
-  if (!lesson) return;
-  coach.close();
-  newGame(); // leaves any online game and the lesson before
-  ui.lesson = {
-    lesson,
-    index: 0,
-    whiteMoves: 0,
-    stars: new Set(),
-    busy: false,
-    premoveOpen: false,
-    viaPremove: false,
-    demo: null,
-    finished: false,
-  };
-  loadStep();
-}
-
-/** Set up the current step on its own position (again). */
-function loadStep(note = '', good = false): void {
-  const l = ui.lesson;
-  if (!l) return;
-  clearTimeout(lessonTimer);
-  clearTimeout(demoTimer);
-  const step = l.lesson.steps[l.index];
+/** The next puzzle near your rating (with the theme picked); none left: back to the Puzzles screen. */
+async function nextPuzzle(): Promise<void> {
+  puzzleNote = '';
+  let p: Puzzle | null;
   try {
-    ui.game = new Game(step.fen);
+    puzzleTotal = (await loadIndex()).total;
+    p = await pickPuzzle(puzzleStats.rating, puzzleTheme, puzzleReplay);
   } catch (err) {
-    console.error('Lessons need the engine to load positions', err);
-    newGame();
+    console.error(err);
+    puzzleNote = 'Couldn’t load the puzzles (offline?). Try again.';
+    openPuzzles();
     return;
   }
-  ui.records = [];
-  ui.selected = null;
-  ui.selectedIsPremove = false;
-  ui.promotion = null;
-  ui.premoves = null;
-  ui.flipped = false;
-  l.whiteMoves = 0;
-  l.stars = new Set(step.check.kind === 'stars' ? step.check.stars : []);
-  l.busy = false;
-  l.premoveOpen = false;
-  l.viaPremove = false;
-  l.demo = null;
-  clearSlides();
-  coach.bar(
-    { lesson: l.lesson.title, step: l.index + 1, steps: l.lesson.steps.length, goal: step.goal, why: step.why, demo: step.demo.length > 0 },
-    onCoach,
-  );
-  render();
-  if (note) (good ? coach.good : coach.bad)(note);
-}
-
-function onCoach(action: string): void {
-  if (action === 'demo') startDemo();
-  else if (action === 'restart') loadStep();
-  else if (action === 'exit') exitLesson();
-}
-
-/** A White move in a lesson (by the player, a premove or "Show me"). */
-function lessonMoved(move: Move, after: GameStatus | null): void {
-  const l = ui.lesson!;
-  const step = l.lesson.steps[l.index];
-  l.whiteMoves++;
-  const viaPremove = l.viaPremove;
-  l.viaPremove = false;
-  const verdict = judge(step, move, after, ui.game!, l.whiteMoves, l.stars, viaPremove);
-  if (verdict.kind !== 'go-on') {
-    stepOver(verdict);
+  if (!p) {
+    puzzleNote =
+      puzzlesDone.size >= puzzleTotal
+        ? 'You’ve completed every puzzle! More are coming. Meanwhile, Replay completed plays them again.'
+        : 'No puzzles left with this theme. Pick another, or replay completed ones.';
+    openPuzzles();
     return;
   }
-  // Black answers (in a premove step it "thinks" a while, so you can queue one)
-  const premoveStep = step.check.kind === 'premove';
-  l.busy = true;
-  l.premoveOpen = premoveStep;
-  render();
-  lessonTimer = setTimeout(blackAnswers, premoveStep ? 2400 : 550);
-  if (l.demo && premoveStep) demoTimer = setTimeout(demoTick, 900);
+  startPuzzle(p, false);
 }
 
-/** The step ended (done or failed), after White's move or Black's answer. */
-function stepOver(verdict: Verdict): void {
-  const l = ui.lesson!;
-  l.busy = true;
-  l.premoveOpen = false;
-  if (l.demo) {
-    // "Show me" is over: the player's turn
-    lessonTimer = setTimeout(() => loadStep('Your turn!', true), 1300);
-  } else if (verdict.kind === 'done') {
-    coach.good(['Nice!', 'Well done!', 'Great!', 'That’s it!'][Math.floor(Math.random() * 4)]);
-    lessonTimer = setTimeout(nextStep, STEP_PAUSE_MS);
-  } else if (verdict.kind === 'fail') {
-    coach.bad(verdict.note);
-    lessonTimer = setTimeout(() => loadStep(verdict.note), RETRY_PAUSE_MS);
-  }
-  render();
-}
-
-function blackAnswers(): void {
-  const l = ui.lesson;
-  const g = ui.game;
-  if (!l || !g) return;
-  const step = l.lesson.steps[l.index];
-  const reply = blackReply(step, g, l.whiteMoves);
-  if (!reply) {
-    loadStep('Black has no moves left. Try again.');
-    return;
-  }
-  const ruined = spoiled(step, reply);
-  l.busy = !!ruined;
-  l.premoveOpen = false;
-  commit(reply, { remote: true }); // (a queued premove plays right after it)
-  if (ruined) {
-    coach.bad(ruined);
-    lessonTimer = setTimeout(() => loadStep(ruined), RETRY_PAUSE_MS);
-    return;
-  }
-  const verdict = afterReply(step, g, l.whiteMoves);
-  if (verdict.kind !== 'go-on') {
-    stepOver(verdict);
-    return;
-  }
-  if (ui.lesson === l && l.demo && !l.busy) demoTimer = setTimeout(demoTick, 700);
-}
-
-function nextStep(): void {
-  const l = ui.lesson;
-  if (!l) return;
-  if (l.index + 1 < l.lesson.steps.length) {
-    l.index++;
-    loadStep();
-  } else {
-    finishLesson();
-  }
-}
-
-// ── "Show me" ──
-function startDemo(): void {
-  const l = ui.lesson;
-  if (!l) return;
-  loadStep();
-  l.demo = [...l.lesson.steps[l.index].demo];
-  coach.good('Watch…');
-  render();
-  demoTimer = setTimeout(demoTick, 700);
-}
-
-/** Show the next demo move: pick the piece up, then play it (or queue it as a premove). */
-function demoTick(): void {
-  const l = ui.lesson;
-  const g = ui.game;
-  if (!l?.demo || !g) return;
-  const text = l.demo.shift();
-  if (!text) {
-    loadStep('Your turn!', true);
-    return;
-  }
-  const from = sqOf(text.slice(0, 2));
-  const to = sqOf(text.slice(2, 4));
-  const promotion = (text[4] as PieceType | undefined) ?? undefined;
-  if (l.premoveOpen) {
-    // Black is thinking: queue it, like a player dragging a premove
-    ui.premoves = { color: 'w', queue: [{ from, to, promotion }] };
-    queueSlide(from, to);
-    render();
-    return;
-  }
-  ui.selected = from;
-  render();
-  demoTimer = setTimeout(() => {
-    if (ui.lesson !== l || ui.game !== g) return;
-    const move = legalFrom(from).find((m) => m.to === to && (m.promotion ?? undefined) === promotion);
-    ui.selected = null;
-    if (move) commit(move);
-    else loadStep('Your turn!', true);
-  }, 650);
-}
-
-const sqOf = (name: string): Square => (Number(name[1]) - 1) * 8 + FILES.indexOf(name[0]);
-
-// ── Finishing, the lessons list and the rank cards ──
-function finishLesson(): void {
-  const l = ui.lesson;
-  if (!l) return;
-  l.finished = true;
-  l.busy = true;
-  coach.hideBar();
-  const id = l.lesson.id;
-  const before = shownRank;
-  lessonsDone.add(id);
-  const after = rank();
-  renderRankLine();
-  saveLessons(lessonsDone);
-  tellSite({ type: 'lesson-done', id });
-  if (BASICS.every((b) => lessonsDone.has(b))) {
-    markPracticeDone();
-    tellSite({ type: 'practice-done' });
-  }
-  playSound('check');
-  render();
-  const next = nextLesson(id);
-  coach.complete({ title: l.lesson.title, next: next ? { title: next.title } : null, promoted: after > before ? RANKS[after] : null }, (action) => {
-    coach.close();
-    if (action === 'next' && next) startLesson(next.id);
-    else if (action === 'lessons') openLessons();
-    else newGame();
-  });
-}
-
-/** The first lesson not done yet, in the order that suits the rank; right after one, its tier first. */
-function nextLesson(after?: string): Lesson | null {
-  let tiers = RANK_TIERS[rank()];
-  if (after) {
-    const tier = LESSON_BY_ID[after].tier;
-    tiers = [tier, ...tiers.filter((t) => t !== tier)];
-  }
-  for (const tier of tiers) {
-    const found = LESSONS.find((x) => x.tier === tier && !lessonsDone.has(x.id) && x.id !== after);
-    if (found) return found;
-  }
-  return null;
-}
-
-function exitLesson(): void {
-  newGame();
-  openLessons();
-}
-
-function openLessons(): void {
-  if (ui.online) return; // not in the middle of an online game
+function startPuzzle(p: Puzzle, retry: boolean): void {
   closeMenu();
-  const next = nextLesson();
-  coach.lessons(
-    {
-      game: 'Chess',
-      rank: RANKS[rank()],
-      next: next ? { id: next.id, title: next.title } : null,
-      tiers: TIERS.map(([tier, name, blurb]) => ({
-        name,
-        blurb,
-        lessons: LESSONS.filter((x) => x.tier === tier).map((x) => ({ id: x.id, title: x.title, done: lessonsDone.has(x.id) })),
-      })),
-    },
-    (action) => {
-      if (action.startsWith('start:')) startLesson(action.slice(6));
-      else if (action === 'rank') openRank(true);
-      else {
-        coach.close();
-        if (!ui.lesson) openMenu('play'); // closed the list: back to the menu it came from
-      }
-    },
-  );
+  coach.close();
+  newGame(); // leaves any online game, bot game or puzzle
+  let game: Game;
+  try {
+    game = new Game(p.fen);
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  ui.game = game;
+  const solver = other(game.turn()); // the first move is the opponent's
+  ui.puzzle = {
+    p,
+    step: 0,
+    solver,
+    state: 'starting',
+    wrong: false,
+    hint: null,
+    hinted: false,
+    shown: false,
+    practice: retry || puzzlesSeen.has(p.id) || puzzlesDone.has(p.id),
+    change: null,
+    xp: 0,
+  };
+  ui.flipped = solver === 'b';
+  clearSlides();
+  renderPuzzleBar();
+  render();
+  const run = ui.puzzle;
+  puzzleTimer = setTimeout(() => puzzleAutoMove(run), 700);
 }
 
+/** The opponent's move, or (Show solution) the next move of either side: played by itself. */
+function puzzleAutoMove(run: PuzzleRun): void {
+  const g = ui.game;
+  if (ui.puzzle !== run || !g || run.step >= run.p.moves.length) return;
+  const move = findMove(g, run.p.moves[run.step]);
+  if (!move) return;
+  run.step++;
+  if (run.state === 'starting') run.state = 'playing';
+  commit(move, { remote: true });
+  if (run.shown && run.step < run.p.moves.length) puzzleTimer = setTimeout(() => puzzleAutoMove(run), 800);
+  renderPuzzleBar();
+}
+
+/** Your move in a puzzle: the solution's (any mate on the last move counts too), or the end of it. */
+function puzzleMoved(move: Move, after: GameStatus | null): void {
+  const run = ui.puzzle!;
+  if (run.state !== 'playing') return;
+  run.hint = null;
+  const last = run.step === run.p.moves.length - 1;
+  if (moveToUci(move) === run.p.moves[run.step] || (last && after?.kind === 'checkmate')) {
+    run.step++;
+    if (run.step >= run.p.moves.length) {
+      puzzleOver(run, true);
+      return;
+    }
+    coach.good(['Good move!', 'Yes!', 'That’s it, keep going…', 'Right!'][Math.floor(Math.random() * 4)]);
+    puzzleTimer = setTimeout(() => puzzleAutoMove(run), 450);
+    return;
+  }
+  run.wrong = true;
+  puzzleOver(run, false);
+  puzzleTimer = setTimeout(() => takeBackWrong(run), 700);
+}
+
+function takeBackWrong(run: PuzzleRun): void {
+  if (ui.puzzle !== run || !run.wrong || !ui.game) return;
+  run.wrong = false;
+  ui.game.undo();
+  const undone = ui.records.pop();
+  if (undone) queueMoveSlides(undone.move, true);
+  render();
+}
+
+/** Solved or failed: the rating (once per puzzle), completed, XP. */
+function puzzleOver(run: PuzzleRun, solved: boolean): void {
+  run.state = solved ? 'solved' : 'failed';
+  const id = run.p.id;
+  puzzlesSeen.add(id);
+  saveSeen();
+  if (!run.practice && !(solved && run.hinted) && !run.shown) {
+    const before = puzzleStats.rating;
+    puzzleStats.rating = ratingAfter(before, run.p.rating, solved ? 1 : 0, puzzleStats.played);
+    puzzleStats.played++;
+    run.change = puzzleStats.rating - before;
+    run.practice = true; // rated once
+    savePuzzleStats();
+  }
+  let fresh = false;
+  if (solved && !run.shown && !puzzlesDone.has(id)) {
+    fresh = true;
+    puzzlesDone.add(id);
+    saveDone();
+    run.xp = run.hinted ? Math.floor(puzzleXp(run.p.rating) / 2) : puzzleXp(run.p.rating);
+  }
+  tellSite({ type: 'puzzles', ids: fresh ? [id] : [], rating: puzzleStats.rating });
+  if (run.xp) addXp(run.xp, {});
+  if (solved) coach.good(run.shown ? 'That’s the solution.' : 'Solved!');
+  else if (!run.shown) coach.bad('Not the move.');
+  renderPuzzleBar();
+  renderRankLine();
+  render();
+}
+
+function showSolution(run: PuzzleRun): void {
+  clearTimeout(puzzleTimer);
+  if (run.state === 'playing' || run.state === 'starting') puzzleOver(run, false); // counts as failed
+  takeBackWrong(run);
+  run.shown = true;
+  run.hint = null;
+  renderPuzzleBar();
+  puzzleTimer = setTimeout(() => puzzleAutoMove(run), 500);
+}
+
+function onPuzzleAction(action: string): void {
+  const run = ui.puzzle;
+  if (!run) return;
+  if (action === 'next') void nextPuzzle();
+  else if (action === 'retry') startPuzzle(run.p, true);
+  else if (action === 'solution') showSolution(run);
+  else if (action === 'hint' && run.state === 'playing' && run.hint === null) {
+    const uci = run.p.moves[run.step];
+    run.hint = (Number(uci[1]) - 1) * 8 + FILES.indexOf(uci[0]);
+    run.hinted = true;
+    renderPuzzleBar();
+    render();
+  } else if (action === 'exit') {
+    endPuzzle();
+    newGame();
+    openPuzzles();
+  }
+}
+
+/** N next, R retry (once it's over), H hint: true if the key did something. */
+function puzzleKey(key: string): boolean {
+  const run = ui.puzzle;
+  if (!run || !document.getElementById('menu')!.hidden) return false;
+  const over = run.state === 'solved' || run.state === 'failed';
+  if (key === 'n' && over) onPuzzleAction('next');
+  else if (key === 'r' && over) onPuzzleAction('retry');
+  else if (key === 'h' && run.state === 'playing') onPuzzleAction('hint');
+  else return false;
+  return true;
+}
+
+function completedHtml(): string {
+  const total = Math.max(puzzleTotal, puzzlesDone.size);
+  const pct = total ? Math.min(100, (100 * puzzlesDone.size) / total) : 0;
+  return `<span class="pz-done"><span class="pz-bar"><span style="width:${pct.toFixed(1)}%"></span></span>${num(puzzlesDone.size)}${total ? ` / ${num(total)}` : ''} completed</span>`;
+}
+
+/** Themes worth naming on a finished puzzle (not its length or phase). */
+const shownThemes = (p: Puzzle) =>
+  p.themes.filter((t) => !['short', 'long', 'veryLong', 'oneMove', 'middlegame', 'opening', 'mate'].includes(t)).map(themeName);
+
+function renderPuzzleBar(): void {
+  const run = ui.puzzle;
+  if (!run) return;
+  const over = run.state === 'solved' || run.state === 'failed';
+  const side = COLOR_NAME[run.solver];
+  const goal = run.shown
+    ? 'The solution'
+    : run.state === 'solved'
+      ? '✓ Solved!'
+      : run.state === 'failed'
+        ? '✗ Not the move'
+        : run.state === 'starting'
+          ? 'Watch the opponent’s move…'
+          : `Find the best move for ${side}`;
+  const lines: string[] = [];
+  if (over) {
+    const parts: string[] = [];
+    if (run.change !== null) parts.push(`Rating ${run.change >= 0 ? '+' : '−'}${Math.abs(run.change)}`);
+    if (run.xp) parts.push(`+${run.xp} XP`);
+    if (run.change === null && !run.xp && !run.shown) parts.push('Practice: not rated');
+    lines.push(parts.join(' · '));
+    const themes = shownThemes(run.p);
+    lines.push(
+      `Puzzle ${run.p.rating}${themes.length ? ` · ${escapeHtml(themes.join(', '))}` : ''} · <a href="https://lichess.org/training/${run.p.id}" target="_blank" rel="noopener">Lichess</a>`,
+    );
+  } else if (run.hint !== null) {
+    lines.push('Hint: the marked piece moves.');
+  }
+  lines.push(completedHtml());
+  const actions = over
+    ? [
+        { id: 'next', label: 'Next <kbd>N</kbd>', main: true },
+        { id: 'retry', label: '↺ Retry <kbd>R</kbd>' },
+        ...(run.state === 'failed' && !run.shown ? [{ id: 'solution', label: 'Show solution' }] : []),
+        { id: 'exit', label: '✕', title: 'Back to Puzzles' },
+      ]
+    : [
+        { id: 'hint', label: '💡 Hint <kbd>H</kbd>' },
+        { id: 'solution', label: 'Show solution' },
+        { id: 'exit', label: '✕', title: 'Back to Puzzles' },
+      ];
+  coach.bar({ title: '🧩 Puzzle', side: `Rating <b>${puzzleStats.rating}</b>`, goal, lines: lines.filter(Boolean), actions }, onPuzzleAction);
+}
+
+/** The Puzzles screen: your rating, completed count, theme, start. */
+function renderPuzzleMenu(): void {
+  const info = document.getElementById('puzzle-info');
+  if (info) info.innerHTML = `<span>Your rating <b>${puzzleStats.rating}</b></span>${completedHtml()}`;
+  const themes = document.getElementById('puzzle-themes');
+  if (themes && !themes.childElementCount) {
+    themes.replaceChildren(
+      ...THEMES.map((t) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'bot-side-btn';
+        b.dataset.action = 'puzzle-theme';
+        b.dataset.theme = t.id;
+        b.textContent = t.label;
+        return b;
+      }),
+    );
+  }
+  for (const b of document.querySelectorAll<HTMLElement>('[data-action="puzzle-theme"]')) {
+    b.classList.toggle('is-on', b.dataset.theme === puzzleTheme);
+    b.setAttribute('aria-pressed', String(b.dataset.theme === puzzleTheme));
+  }
+  const replay = document.querySelector<HTMLElement>('[data-action="puzzle-replay"]');
+  if (replay) {
+    replay.hidden = puzzlesDone.size === 0;
+    replay.classList.toggle('is-on', puzzleReplay);
+    replay.setAttribute('aria-pressed', String(puzzleReplay));
+  }
+  const note = document.getElementById('puzzle-note');
+  if (note) {
+    note.textContent = puzzleNote;
+    note.hidden = !puzzleNote;
+  }
+}
+
+function openPuzzles(): void {
+  if (ui.online && !ui.online.result) return; // not in the middle of an online game
+  coach.close();
+  renderPuzzleMenu();
+  openMenu('puzzles');
+  void loadIndex()
+    .then((index) => {
+      puzzleTotal = index.total;
+      renderPuzzleMenu();
+    })
+    .catch(() => undefined);
+}
+
+function renderPuzzleButton(): void {
+  const btn = document.querySelector<HTMLButtonElement>('.practice-btn[data-action="puzzles"]');
+  if (btn) btn.hidden = !!ui.online || !!ui.puzzle;
+}
+
+// ── XP and the rank ──
 const totalXp = () => progress.xp + LESSON_XP * lessonsDone.size;
+const have = (key: GoalKey) => (key === 'puzzles' ? puzzlesDone.size + lessonsDone.size : progress[key]);
 
 function goalMet(g: Goal): boolean {
-  if ('tier' in g) return LESSONS.filter((x) => x.tier === g.tier).every((x) => lessonsDone.has(x.id));
   if ('xp' in g) return totalXp() >= g.xp;
-  return progress[g.key] >= g.need;
+  return have(g.key) >= g.need;
 }
 
 /** 0 Sprout, 1 Spud, 2 Hot Potato … 7 Cosmic Tater. */
@@ -1459,13 +1491,8 @@ function rankData(): RankData {
     xp: totalXp(),
     next: r < RANK_GOALS.length ? { ...RANKS[r + 1], xp: xpGoal?.xp ?? null } : null,
     goals: goals.map((g) => {
-      if ('tier' in g) {
-        const ids = LESSONS.filter((x) => x.tier === g.tier);
-        const have = ids.filter((x) => lessonsDone.has(x.id)).length;
-        return { text: `${TIER_NAMES[g.tier]} lessons`, have, need: ids.length, done: have >= ids.length };
-      }
       if ('xp' in g) return { text: 'XP', have: totalXp(), need: g.xp, done: totalXp() >= g.xp };
-      return { text: g.text, have: progress[g.key], need: g.need, done: progress[g.key] >= g.need };
+      return { text: g.text, have: have(g.key), need: g.need, done: have(g.key) >= g.need };
     }),
   };
 }
@@ -1475,21 +1502,40 @@ function renderRankLine(): void {
   const d = rankData();
   for (const id of ['rank-line', 'menu-rank']) {
     const host = document.getElementById(id);
-    if (host) coach.rankLine(host, { rank: d.rank, xp: d.xp, next: d.next?.xp ?? null }, () => openRank(false));
+    if (host) coach.rankLine(host, { rank: d.rank, xp: d.xp, next: d.next?.xp ?? null }, () => openRank());
   }
 }
 
-function openRank(fromLessons: boolean): void {
+function openRank(): void {
   if (ui.online && !ui.online.result) return; // not in the middle of an online game
   coach.rank(rankData(), (action) => {
     coach.close();
-    if (action === 'lessons' || fromLessons) openLessons();
+    if (action === 'puzzles') openPuzzles();
   });
+}
+
+/** XP earned: kept, told to the site, shown, and a rank-up announced. */
+function addXp(amount: number, counts: Record<string, number>): void {
+  const before = shownRank;
+  progress.xp += amount;
+  saveProgress(progress);
+  tellSite({ type: 'xp', amount, counts });
+  coach.xp(amount);
+  if (rank() > before) {
+    const r = rank();
+    setTimeout(() => {
+      coach.rankUp({ game: 'Chess', rank: RANKS[r] }, (action) => {
+        coach.close();
+        if (action === 'rank') openRank();
+      });
+    }, 1200);
+  }
+  renderRankLine();
 }
 
 /** A game ended: count it once (online: finished and won games; local: 10+ moves). */
 function countGameEnd(): void {
-  if (ui.lesson) return;
+  if (ui.puzzle) return;
   const s = ui.online;
   let amount = 0;
   const counts: Record<string, number> = {};
@@ -1522,21 +1568,7 @@ function countGameEnd(): void {
       amount = XP_LOCAL;
     }
   }
-  const before = shownRank;
-  progress.xp += amount;
-  saveProgress(progress);
-  tellSite({ type: 'xp', amount, counts });
-  coach.xp(amount);
-  if (rank() > before) {
-    const r = rank();
-    setTimeout(() => {
-      coach.rankUp({ game: 'Chess', rank: RANKS[r] }, (action) => {
-        coach.close();
-        if (action === 'rank') openRank(false);
-      });
-    }, 1200);
-  }
-  renderRankLine();
+  addXp(amount, counts);
 }
 
 function showWelcome(): void {
@@ -1544,27 +1576,21 @@ function showWelcome(): void {
   closeMenu();
   coach.welcome({ game: 'Chess', ranks: RANKS }, (action) => {
     coach.close();
-    const first = action === 'start' ? nextLesson() : null;
-    if (first) startLesson(first.id);
+    if (action === 'start') void nextPuzzle();
     else openMenu(); // "Just play": pick what to play
   });
 }
 
-function renderLessonButton(): void {
-  const btn = document.querySelector<HTMLButtonElement>('[data-action="lessons"]');
-  if (btn) btn.hidden = !!ui.online;
-}
-
 /**
- * At start-up: send progress made while signed out, bring in the account's,
- * then the first time someone plays, welcome them (they start as a Sprout).
+ * At start-up: send progress made while signed out, bring in the account's
+ * (XP, online games, completed puzzles and the puzzle rating), then the first
+ * time someone plays, welcome them (they start as a Sprout).
  */
-async function maybeStartLessons(): Promise<void> {
-  for (const id of lessonsDone) tellSite({ type: 'lesson-done', id });
+async function startUp(): Promise<void> {
   if (practiceDoneHere()) tellSite({ type: 'practice-done' });
   const account = await askSite();
   if (account) {
-    for (const id of account.lessons) if (id in LESSON_BY_ID) lessonsDone.add(id);
+    for (const id of account.lessons) if (RETIRED_LESSONS.includes(id)) lessonsDone.add(id);
     saveLessons(lessonsDone);
     progress.games = Math.max(progress.games, account.games);
     progress.wins = Math.max(progress.wins, account.wins);
@@ -1578,25 +1604,37 @@ async function maybeStartLessons(): Promise<void> {
       progress.xp = Math.max(progress.xp, account.xp);
     }
     saveProgress(progress);
+    // completed puzzles: the account's here, and the ones done here (signed out) to the account
+    const theirs = new Set(account.puzzlesDone);
+    const mine = [...puzzlesDone].filter((id) => !theirs.has(id));
+    for (const id of theirs) puzzlesDone.add(id);
+    saveDone();
+    if (account.puzzleRating && puzzleStats.played === 0) {
+      puzzleStats.rating = account.puzzleRating;
+      savePuzzleStats();
+    }
+    if (mine.length || (puzzleStats.played > 0 && account.puzzleRating !== puzzleStats.rating)) {
+      tellSite({ type: 'puzzles', ids: mine, rating: puzzleStats.rating });
+    }
   }
   renderRankLine();
-  const welcomed = welcomedHere() || lessonsDone.size > 0 || progress.xp > 0;
-  if (wantLessons) {
-    wantLessons = false;
-    openLessons();
+  const welcomed = welcomedHere() || lessonsDone.size > 0 || progress.xp > 0 || puzzlesDone.size > 0;
+  if (wantPuzzles) {
+    wantPuzzles = false;
+    openPuzzles();
   } else if (!welcomed && !ui.online && ui.records.length === 0 && !coach.isOpen()) {
     showWelcome();
   }
 }
 
-/** "Open the lessons" from the game page (now, or once the start-up check is done). */
-let wantLessons = onOpenLessons(() => {
-  if (!ui.online) openLessons();
+/** "Open the puzzles" from the game page (now, or once the start-up check is done). */
+let wantPuzzles = onOpenPuzzles(() => {
+  if (!ui.online) openPuzzles();
 });
 
 // ── Tips during a real game (Sprout and Spud players, each tip once) ──
 function tip(id: string, text: string): void {
-  if (tipsSeen.has(id) || rank() === 2 || ui.lesson) return;
+  if (tipsSeen.has(id) || rank() === 2 || ui.puzzle) return;
   tipsSeen.add(id);
   saveTips(tipsSeen);
   coach.tip(text);
@@ -1698,7 +1736,7 @@ function clockTip(): void {
 /** Start an online session. `hello` is the first message (create or join). */
 function startOnline(hello: ClientMessage, gameId: string | null): void {
   leaveOnline();
-  endLesson();
+  endPuzzle();
   endBot();
   const session: OnlineSession = {
     client: null!,
@@ -2130,8 +2168,22 @@ document.addEventListener('click', (e) => {
       setSlidesEnabled(prefs.anim);
       render();
       break;
-    case 'lessons':
-      openLessons();
+    case 'puzzles':
+      openPuzzles();
+      break;
+    case 'puzzle-start':
+      void nextPuzzle();
+      break;
+    case 'puzzle-theme':
+      puzzleTheme = actionEl!.dataset.theme ?? 'any';
+      localStorage.setItem('chess:puzzle-theme', puzzleTheme);
+      puzzleNote = '';
+      renderPuzzleMenu();
+      break;
+    case 'puzzle-replay':
+      puzzleReplay = !puzzleReplay;
+      puzzleNote = '';
+      renderPuzzleMenu();
       break;
     case 'keys-reset':
       capturing = null;
@@ -2252,6 +2304,10 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const action = actionFor(keyOf(e));
+  if (ui.puzzle && !e.repeat && puzzleKey(keyOf(e))) {
+    e.preventDefault();
+    return;
+  }
   if (keyOf(e) === 'b' && !e.repeat && (!resultEl.hidden || !document.getElementById('result-again')!.hidden)) {
     // Show board / back to the result
     ui.resultDismissed = !resultEl.hidden;
@@ -2357,12 +2413,12 @@ applyLook();
 setSlidesEnabled(prefs.anim);
 newGame();
 renderKeys();
-// the start menu, unless the link says what to open (a game, a position, the lessons)
-if (!linkedGame && !new URLSearchParams(location.search).get('fen') && !wantLessons) openMenu();
+// the start menu, unless the link says what to open (a game, a position, the puzzles)
+if (!linkedGame && !new URLSearchParams(location.search).get('fen') && !wantPuzzles) openMenu();
 void (async () => {
   const acct = await refreshAccount(); // also shows the Rated switch if the site has accounts
   if (linkedGame) {
     startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame), ticket: ticketOf(acct), mobile: MOBILE }, linkedGame);
   }
 })();
-if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void maybeStartLessons();
+if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void startUp();
