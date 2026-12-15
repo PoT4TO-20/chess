@@ -1,5 +1,5 @@
-// Draws the game's own chess pieces (a classic tournament-style set) and
-// writes them to src/ui/pieces/classic/ as wK.svg … bP.svg.
+// Draws the game's own chess pieces and writes each set to src/ui/pieces/<set>/
+// as wK.svg … bP.svg (the outline set, for the menus: K.svg … P.svg).
 //
 //   node scripts/make-pieces.mjs
 //
@@ -11,7 +11,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const out = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'ui', 'pieces', 'classic');
 
 // Shared parts: the stepped base every piece stands on
 const PLINTH = 'M9.5 39.6h26v-2.7c0-1-.8-1.8-1.8-1.8H11.3c-1 0-1.8.8-1.8 1.8z';
@@ -79,26 +78,58 @@ const PIECES = {
   ],
 };
 
-const COLOURS = {
-  w: { light: '#fdfaf3', dark: '#ddd5c5', stroke: '#2a2622', line: 'rgba(42,38,34,.55)', dot: '#2a2622' },
-  b: { light: '#55504a', dark: '#24211f', stroke: '#0f0e0d', line: 'rgba(236,228,214,.6)', dot: '#ece4d6' },
+// The sets. Each colours the same shapes its own way:
+//   classic  shaded, like a wooden tournament set (the default)
+//   flat     one tone per side, no shading
+//   neon     dark glass with a glowing outline (cyan for white, pink for black)
+//   outline  just the outlines, in black: the menu buttons use these as masks
+//            (ui/menu-art.ts), so any colour can show through
+const SETS = {
+  classic: {
+    w: { light: '#fdfaf3', dark: '#ddd5c5', stroke: '#2a2622', line: 'rgba(42,38,34,.55)', dot: '#2a2622' },
+    b: { light: '#55504a', dark: '#24211f', stroke: '#0f0e0d', line: 'rgba(236,228,214,.6)', dot: '#ece4d6' },
+  },
+  flat: {
+    w: { light: '#f3efe6', dark: '#f3efe6', stroke: '#3b3631', line: 'rgba(59,54,49,.5)', dot: '#3b3631', width: 1.2 },
+    b: { light: '#34312d', dark: '#34312d', stroke: '#1a1816', line: 'rgba(243,239,230,.55)', dot: '#f3efe6', width: 1.2 },
+  },
+  neon: {
+    w: { light: 'rgba(10,40,48,.78)', dark: 'rgba(6,24,30,.88)', stroke: '#62f0ff', line: 'rgba(98,240,255,.75)', dot: '#62f0ff', width: 1.7, glow: '#62f0ff' },
+    b: { light: 'rgba(48,10,30,.78)', dark: 'rgba(28,6,18,.88)', stroke: '#ff5fae', line: 'rgba(255,95,174,.75)', dot: '#ff5fae', width: 1.7, glow: '#ff5fae' },
+  },
+  outline: {
+    w: { light: 'none', dark: 'none', stroke: '#000', line: '#000', dot: '#000', width: 1.6, flat: true },
+  },
 };
 
-function svg(type, colour) {
-  const c = COLOURS[colour];
+function svg(type, c) {
+  const width = c.width ?? 1.5;
+  const fill = c.flat ? 'none' : 'url(#g)';
   const body = PIECES[type]
     .map(([kind, d]) => {
-      if (kind === 'fill') return `<path d="${d}" fill="url(#g)" stroke="${c.stroke}" stroke-width="1.5" stroke-linejoin="round"/>`;
+      if (kind === 'fill') return `<path d="${d}" fill="${fill}" stroke="${c.stroke}" stroke-width="${width}" stroke-linejoin="round"/>`;
       if (kind === 'line') return `<path d="${d}" fill="none" stroke="${c.line}" stroke-width="1.1" stroke-linecap="round"/>`;
       return `<path d="${d}" fill="${c.dot}"/>`;
     })
     .join('');
-  // a soft light from the left
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2=".35"><stop offset="0" stop-color="${c.light}"/><stop offset="1" stop-color="${c.dark}"/></linearGradient></defs>${body}</svg>\n`;
+  const defs = [
+    c.flat ? '' : `<linearGradient id="g" x1="0" y1="0" x2="1" y2=".35"><stop offset="0" stop-color="${c.light}"/><stop offset="1" stop-color="${c.dark}"/></linearGradient>`,
+    c.glow ? `<filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>` : '',
+  ].join('');
+  // classic: a soft light from the left
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">${defs ? `<defs>${defs}</defs>` : ''}${c.glow ? `<g filter="url(#glow)">${body}</g>` : body}</svg>\n`;
 }
 
-mkdirSync(out, { recursive: true });
-for (const colour of ['w', 'b']) {
-  for (const type of Object.keys(PIECES)) writeFileSync(join(out, `${colour}${type}.svg`), svg(type, colour));
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'ui', 'pieces');
+let n = 0;
+for (const [set, colours] of Object.entries(SETS)) {
+  const dir = join(root, set);
+  mkdirSync(dir, { recursive: true });
+  for (const [colour, c] of Object.entries(colours)) {
+    for (const type of Object.keys(PIECES)) {
+      writeFileSync(join(dir, `${set === 'outline' ? '' : colour}${type}.svg`), svg(type, c));
+      n++;
+    }
+  }
 }
-console.log(`Wrote 12 pieces to ${out}`);
+console.log(`Wrote ${n} pieces to ${root}`);

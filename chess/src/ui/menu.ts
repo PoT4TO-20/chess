@@ -1,30 +1,70 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  The start menu, over the board: Home → Play / Board colours / Settings.
+//  The menus: a full-window layer under the top bar.
+//  Home → Play (Bots, Online, Puzzles) / Puzzles / Daily / Skins / Settings.
 //
-//  Play › Bots lists the bots (main.ts renderBots, bot/bots.ts); Play › Puzzles: main.ts renderPuzzleMenu.
+//  The top bar's tabs open a screen directly (openTab), also in the middle of
+//  a game: the game goes on, and main.ts shows the card that leads back to it.
+//  Play › Bots lists the bots (main.ts renderBots, bot/bots.ts); Puzzles and
+//  Daily are main.ts too; the piece buttons are dressed by menu-art.ts.
 //  Screens are <section class="menu-screen" data-screen="…"> in index.html.
-//  Back (the button or Esc) goes up one level; 1–6 press a screen's numbered
-//  buttons. Board colours and the display settings are kept in this browser
-//  (localStorage "chess:board" and "chess:prefs").
+//  Back (the button or Esc) goes up one level, and from the screen the menus
+//  were opened on, back to the board. 1–7 press a screen's numbered buttons;
+//  ← → move between piece buttons. Board colours and the display settings are
+//  kept in this browser (localStorage "chess:board" and "chess:prefs").
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type MenuScreen = 'home' | 'play' | 'bots' | 'puzzles' | 'online' | 'online-setup' | 'searching' | 'colours' | 'settings' | 'keys';
+export type MenuScreen =
+  | 'home'
+  | 'play'
+  | 'bots'
+  | 'puzzles'
+  | 'daily'
+  | 'online'
+  | 'online-setup'
+  | 'searching'
+  | 'skins'
+  | 'settings'
+  | 'keys';
 
 const PARENT: Record<MenuScreen, MenuScreen | null> = {
   home: null,
   play: 'home',
   bots: 'play',
-  puzzles: 'play',
+  puzzles: 'home',
+  daily: 'home',
   online: 'play',
   'online-setup': 'online',
   searching: 'online-setup',
-  colours: 'home',
+  skins: 'home',
   settings: 'home',
   keys: 'settings',
 };
 
-export const BOARD_COLOURS = ['green', 'brown', 'blue', 'grey'] as const;
+/** The top bar's tab for each screen. */
+const TAB: Record<MenuScreen, string> = {
+  home: 'home',
+  play: 'play',
+  bots: 'play',
+  online: 'play',
+  'online-setup': 'play',
+  searching: 'play',
+  puzzles: 'puzzles',
+  daily: 'daily',
+  skins: 'skins',
+  settings: 'settings',
+  keys: 'settings',
+};
+
+export const BOARD_COLOURS = ['green', 'brown', 'blue', 'grey', 'purple', 'wood'] as const;
 export type BoardColour = (typeof BOARD_COLOURS)[number];
+export const BOARD_SWATCHES: Record<BoardColour, [light: string, dark: string]> = {
+  green: ['#ebecd0', '#739552'],
+  brown: ['#f0d9b5', '#b58863'],
+  blue: ['#dee3e6', '#8ca2ad'],
+  grey: ['#e4e4e4', '#9a9a9a'],
+  purple: ['#e9e2f2', '#8a76ab'],
+  wood: ['#e8c99b', '#a5713f'],
+};
 
 /** Display settings: the last move's highlight, the legal-move dots, pieces sliding. */
 export interface Prefs {
@@ -34,8 +74,14 @@ export interface Prefs {
 }
 export type PrefName = keyof Prefs;
 
+/** Effects (fx.ts): popouts, particles and shake; reduced keeps the popouts only. */
+export const FX_LEVELS = ['full', 'reduced', 'off'] as const;
+export type FxLevel = (typeof FX_LEVELS)[number];
+
 const menuEl = document.querySelector<HTMLElement>('#menu')!;
 let screen: MenuScreen = 'home';
+/** The screen the menus were opened on: Esc there goes back to the board. */
+let root: MenuScreen = 'home';
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -61,10 +107,17 @@ export const prefs: Prefs = {
 };
 const savedBoard = load<string>('chess:board', 'green');
 let board: BoardColour = (BOARD_COLOURS as readonly string[]).includes(savedBoard) ? (savedBoard as BoardColour) : 'green';
+const savedFx = load<string>('chess:fx', '');
+const stillByDefault = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+let fx: FxLevel = (FX_LEVELS as readonly string[]).includes(savedFx) ? (savedFx as FxLevel) : stillByDefault ? 'reduced' : 'full';
+
+export const boardColour = (): BoardColour => board;
+export const fxLevel = (): FxLevel => fx;
 
 /** The board's colours and the display settings, on the page (html[data-board], #board classes). */
 export function applyLook(): void {
   document.documentElement.dataset.board = board;
+  document.documentElement.dataset.fx = fx;
   const boardEl = document.querySelector('#board');
   boardEl?.classList.toggle('no-last', !prefs.last);
   boardEl?.classList.toggle('no-dots', !prefs.dots);
@@ -84,19 +137,56 @@ export function togglePref(name: string): void {
   applyLook();
 }
 
+/** Full → Reduced → Off → Full. */
+export function cycleFx(): void {
+  fx = FX_LEVELS[(FX_LEVELS.indexOf(fx) + 1) % FX_LEVELS.length];
+  store('chess:fx', fx);
+  applyLook();
+}
+
 export const menuOpen = () => !menuEl.hidden;
 export const menuScreen = () => screen;
 
-export function openMenu(to: MenuScreen = 'home'): void {
+/** Each time a screen opens (menu-art.ts: dress the buttons, the way in). */
+const openListeners: ((to: MenuScreen, from: MenuScreen | null) => void)[] = [];
+export function onScreenOpen(fn: (to: MenuScreen, from: MenuScreen | null) => void): void {
+  openListeners.push(fn);
+}
+const closeListeners: (() => void)[] = [];
+export function onMenuClose(fn: () => void): void {
+  closeListeners.push(fn);
+}
+
+function show(to: MenuScreen): void {
+  const from = menuEl.hidden ? null : screen;
   screen = to;
   menuEl.hidden = false;
   for (const el of menuEl.querySelectorAll<HTMLElement>('.menu-screen')) el.hidden = el.dataset.screen !== to;
-  const first = menuEl.querySelector<HTMLElement>(`[data-screen="${to}"] .menu-choice, [data-screen="${to}"] button`);
+  renderTabs();
+  for (const fn of openListeners) fn(to, from);
+  const first = menuEl.querySelector<HTMLElement>(
+    `[data-screen="${to}"] .pc-btn.big, [data-screen="${to}"] .pc-btn, [data-screen="${to}"] .menu-choice, [data-screen="${to}"] button`,
+  );
   first?.focus({ preventScroll: true });
 }
 
+/** Open a screen. From the board, the menus open there, and Esc on it goes back to the board. */
+export function openMenu(to: MenuScreen = 'home'): void {
+  if (menuEl.hidden) root = to;
+  show(to);
+}
+
+/** A tab of the top bar: that screen, from anywhere; Esc on it goes back to the board. */
+export function openTab(to: MenuScreen): void {
+  root = to;
+  show(to);
+}
+
 export function closeMenu(): void {
+  if (menuEl.hidden) return;
   menuEl.hidden = true;
+  renderTabs();
+  for (const fn of closeListeners) fn();
 }
 
 /** Called instead of going back from the searching screen (it cancels the search). */
@@ -105,21 +195,31 @@ export function onCancelSearch(fn: () => void): void {
   cancelSearch = fn;
 }
 
-/** Up one level; from Home the menu closes. */
+/** Up one level; from the screen the menus were opened on, back to the board. */
 export function menuBack(): void {
   if (screen === 'searching') return cancelSearch();
   const parent = PARENT[screen];
-  if (parent) openMenu(parent);
-  else closeMenu();
+  if (screen === root || !parent) closeMenu();
+  else show(parent);
+}
+
+/** The top bar: which tab is lit (Board, when the menus are closed). */
+function renderTabs(): void {
+  const lit = menuEl.hidden ? 'board' : TAB[screen];
+  for (const t of document.querySelectorAll<HTMLElement>('.tb-tab, .tb-brand')) {
+    const on = t.dataset.tab === lit;
+    t.classList.toggle('is-on', on);
+    if (t.classList.contains('tb-tab')) t.setAttribute('aria-current', on ? 'page' : 'false');
+  }
 }
 
 /** The lit-up choices and On / Off labels (called on every render). */
 export function renderMenu(state: { muted: boolean; flipped: boolean }): void {
-  for (const b of menuEl.querySelectorAll<HTMLElement>('.menu-colour')) b.classList.toggle('is-on', b.dataset.board === board);
-  const label = (id: string, on: boolean) => {
+  for (const b of document.querySelectorAll<HTMLElement>('[data-action="board"]')) b.classList.toggle('is-on', b.dataset.board === board);
+  const label = (id: string, on: boolean, text = on ? 'On' : 'Off') => {
     const el = document.getElementById(id);
     if (!el) return;
-    el.textContent = on ? 'On' : 'Off';
+    el.textContent = text;
     el.closest('.menu-toggle')?.classList.toggle('is-on', on);
   };
   label('pref-sound', !state.muted);
@@ -127,6 +227,18 @@ export function renderMenu(state: { muted: boolean; flipped: boolean }): void {
   label('pref-dots', prefs.dots);
   label('pref-anim', prefs.anim);
   label('pref-flip', state.flipped);
+  label('pref-fx', fx !== 'off', { full: 'Full', reduced: 'Reduced', off: 'Off' }[fx]);
+  renderTabs();
+}
+
+/** ← → (and ↑ ↓) between a screen's piece buttons. */
+function moveFocus(by: number): boolean {
+  const buttons = [...menuEl.querySelectorAll<HTMLElement>(`[data-screen="${screen}"] .pc-btn`)].filter((b) => b.offsetParent !== null);
+  if (!buttons.length) return false;
+  const at = buttons.indexOf(document.activeElement as HTMLElement);
+  const next = at < 0 ? buttons.findIndex((b) => b.classList.contains('big')) : (at + by + buttons.length) % buttons.length;
+  buttons[Math.max(0, next)].focus();
+  return true;
 }
 
 /** A key while the menu is open: Esc goes back, digits (and Enter) press that screen's button. */
@@ -137,6 +249,12 @@ export function menuKey(e: KeyboardEvent): boolean {
     e.preventDefault();
     menuBack();
     return true;
+  }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target as HTMLElement).closest('input, select')) {
+    if (moveFocus(e.key === 'ArrowLeft' ? -1 : 1)) {
+      e.preventDefault();
+      return true;
+    }
   }
   const key = e.key.toLowerCase();
   if (!/^[0-9]$/.test(key) && key !== 'enter') return false;
