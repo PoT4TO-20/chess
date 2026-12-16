@@ -24,6 +24,7 @@
         <button type="button" class="tb-tab" data-action="tab" data-tab="puzzles">Puzzles</button>
         <button type="button" class="tb-tab" data-action="tab" data-tab="daily">Daily</button>
         <button type="button" class="tb-tab" data-action="tab" data-tab="review">Review</button>
+        <button type="button" class="tb-tab" data-action="tab" data-tab="boards"><span class="tb-long">Leaderboards</span><span class="tb-short">Top</span></button>
         <button type="button" class="tb-tab" data-action="tab" data-tab="skins">Skins</button>
         <button type="button" class="tb-tab" data-action="tab" data-tab="settings">Settings</button>
       </div>
@@ -265,6 +266,14 @@
           <h2 class="menu-title">Review a game</h2>
           <p class="menu-sub">Your last finished games, kept in this browser. Pick one for Potato Larper to look over.</p>
           <div id="game-list" class="game-list"></div>
+          <button type="button" class="menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
+        </section>
+
+        <section class="menu-screen menu-panel boards-screen" data-screen="boards">
+          <p class="menu-crumbs">Chess › Leaderboards</p>
+          <h2 class="menu-title">Leaderboards</h2>
+          <p class="menu-sub">The best rated players. Phones and computers each have their own league.</p>
+          <div id="lb-list" class="lb-screen"></div>
           <button type="button" class="menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>
 

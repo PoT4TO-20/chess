@@ -4,6 +4,7 @@
 //  so whatever you do inside game.ts, this keeps working.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { boardsStale, boardsAction, renderBoards } from './boards';
 import './style.css';
 import './menus.css';
 import './review.css';
@@ -1821,6 +1822,7 @@ function openTabFor(tab: string): void {
       openDaily(true);
       return;
     case 'review':
+    case 'boards':
     case 'play':
     case 'skins':
     case 'settings':
@@ -1860,6 +1862,7 @@ onScreenOpen((to, from) => {
   if (to === 'skins') renderSkins();
   if (to === 'daily') void renderDaily();
   if (to === 'review') renderGameList();
+  if (to === 'boards') renderBoards();
   if (el) {
     dressButtons(el);
     enterScreen(el);
@@ -2482,6 +2485,7 @@ function onServerMessage(s: OnlineSession, msg: ServerMessage): void {
       }
       render();
       void refreshAccount(); // so the lobby shows your new rating
+      boardsStale(); // and the Leaderboards load afresh
       // Tell the portfolio page (if we're embedded in it) to refresh its ratings panel.
       try {
         if (window.parent !== window) window.parent.postMessage({ type: 'chess-rated' }, location.origin);
@@ -2758,6 +2762,7 @@ document.addEventListener('click', (e) => {
     renderKeys('');
     return;
   }
+  if ((e.target as HTMLElement).closest('#lb-list') && boardsAction(e.target as HTMLElement)) return;
   const actionEl = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
   const action = actionEl?.dataset.action;
   if (actionEl?.classList.contains('pc-btn')) launchFrom(actionEl);

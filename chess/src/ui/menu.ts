@@ -20,6 +20,7 @@ export type MenuScreen =
   | 'puzzles'
   | 'daily'
   | 'review'
+  | 'boards'
   | 'online'
   | 'online-setup'
   | 'searching'
@@ -34,6 +35,7 @@ const PARENT: Record<MenuScreen, MenuScreen | null> = {
   puzzles: 'home',
   daily: 'home',
   review: 'home',
+  boards: 'home',
   online: 'play',
   'online-setup': 'online',
   searching: 'online-setup',
@@ -53,6 +55,7 @@ const TAB: Record<MenuScreen, string> = {
   puzzles: 'puzzles',
   daily: 'daily',
   review: 'review',
+  boards: 'boards',
   skins: 'skins',
   settings: 'settings',
   keys: 'settings',
@@ -260,7 +263,8 @@ export function menuKey(e: KeyboardEvent): boolean {
     }
   }
   const key = e.key.toLowerCase();
-  if (!/^[0-9]$/.test(key) && key !== 'enter') return false;
+  // D on the Leaderboards: the phone / computer league
+  if (!/^[0-9]$/.test(key) && key !== 'enter' && !(key === 'd' && screen === 'boards')) return false;
   if (key === 'enter' && (e.target as HTMLElement).closest('button')) return false; // Enter presses the focused button
   const button = menuEl.querySelector<HTMLElement>(`[data-screen="${screen}"] [data-key="${key}"]`);
   if (!button || button.offsetParent === null) return key === 'enter' ? false : true;
