@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, lineSide, mirrorMove, openingMoves, pickElo, plainSan, searchFor } from '../src/bot/bots';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, lineSide, nextRandomLine, mirrorMove, openingMoves, pickElo, plainSan, searchFor } from '../src/bot/bots';
 
 // three near-equal candidates (within the style margin) and one far worse
 const LINES = [
@@ -73,6 +73,25 @@ describe("the Owner's bot changes", () => {
     applyBotChanges([]);
     expect(BOTS).toEqual(BUILTIN_BOTS);
     expect(botLine(BOT_BY_ID.bot6, 'win')).toBe('Inevitable.');
+  });
+});
+
+describe('random messages', () => {
+  afterEach(() => applyBotChanges([]));
+  it('says each before repeating any, then starts over', () => {
+    const bot = { ...BUILTIN_BOTS[0], lines: { random: ['a', 'b', 'c'] } };
+    const said = new Set<string>();
+    const first = [nextRandomLine(bot, said), nextRandomLine(bot, said), nextRandomLine(bot, said)];
+    expect([...first].sort()).toEqual(['a', 'b', 'c']);
+    expect(['a', 'b', 'c']).toContain(nextRandomLine(bot, said)); // all said: starts over
+    expect(said.size).toBe(1);
+    expect(nextRandomLine(BUILTIN_BOTS[0], new Set())).toBeNull(); // built-ins have none
+  });
+
+  it('keeps random messages from the site, up to 140 characters', () => {
+    const long = 'x'.repeat(200);
+    applyBotChanges([{ id: 'c-fact01', name: 'Facts', avatar: '📚', elo: 900, winXp: 9, lines: { random: ['Did you know?', long] } }]);
+    expect(BOT_BY_ID['c-fact01'].lines?.random).toEqual(['Did you know?', 'x'.repeat(140)]);
   });
 });
 

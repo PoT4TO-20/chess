@@ -16,9 +16,11 @@ export const BOT_STYLES: BotStyle[] = ['balanced', 'aggressive', 'defensive', 't
 
 /** When a bot says something: a line picked at random from that moment's list. */
 export type BotMoment =
-  | 'start' | 'check' | 'capture' | 'blunder' | 'good' | 'thinking' | 'winning' | 'losing' | 'takeback' | 'win' | 'lose' | 'draw';
+  | 'start' | 'check' | 'capture' | 'blunder' | 'good' | 'thinking' | 'winning' | 'losing' | 'takeback' | 'win' | 'lose' | 'draw'
+  // its random messages (facts, jokes): one now and then, whatever is going on
+  | 'random';
 export const BOT_MOMENTS: BotMoment[] = [
-  'start', 'check', 'capture', 'blunder', 'good', 'thinking', 'winning', 'losing', 'takeback', 'win', 'lose', 'draw',
+  'start', 'check', 'capture', 'blunder', 'good', 'thinking', 'winning', 'losing', 'takeback', 'win', 'lose', 'draw', 'random',
 ];
 export type BotLines = Partial<Record<BotMoment, string[]>>;
 
@@ -163,7 +165,7 @@ function siteBot(raw: unknown): (Bot & { hidden: boolean }) | null {
   const lines: BotLines = {};
   const src = (r.lines && typeof r.lines === 'object' ? r.lines : {}) as Record<string, unknown>;
   for (const m of BOT_MOMENTS) {
-    const list = Array.isArray(src[m]) ? (src[m] as unknown[]).filter((t): t is string => typeof t === 'string' && !!t).map((t) => t.slice(0, 80)) : [];
+    const list = Array.isArray(src[m]) ? (src[m] as unknown[]).filter((t): t is string => typeof t === 'string' && !!t).map((t) => t.slice(0, m === 'random' ? 140 : 80)) : [];
     if (list.length) lines[m] = list;
   }
   // its opening book: a list of lines (an older one-line opening is a list of moves)
@@ -207,6 +209,23 @@ export function applyBotChanges(changes: unknown): void {
   BOT_BY_ID = Object.fromEntries(out.map((b) => [b.id, b]));
 }
 const stripHidden = ({ hidden: _hidden, ...b }: Bot & { hidden: boolean }): Bot => b;
+
+/**
+ * One of the bot's random messages it hasn't said yet this game (said: what it
+ * has; the pick is added). All said: it starts over. null if it has none.
+ */
+export function nextRandomLine(bot: Bot, said: Set<string>): string | null {
+  const all = bot.lines?.random ?? [];
+  if (!all.length) return null;
+  let left = all.filter((t) => !said.has(t));
+  if (!left.length) {
+    for (const t of all) said.delete(t);
+    left = all;
+  }
+  const pick = left[Math.floor(Math.random() * left.length)];
+  said.add(pick);
+  return pick;
+}
 
 /** One of the bot's lines for this moment, or null if it has none. */
 export function botLine(bot: Bot, moment: BotMoment): string | null {
