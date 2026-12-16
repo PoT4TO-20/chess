@@ -125,7 +125,7 @@ import {
 } from '../puzzles';
 import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
-import { BOTS, BOT_BY_ID, type Bot, chooseMove, pickElo, searchFor, thinkDelay } from '../bot/bots';
+import { BOTS, BOT_BY_ID, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, pickElo, searchFor, thinkDelay } from '../bot/bots';
 import { type Arrow, hasMarks, markColor, marksSvg, newMarks, squareFill, toggleMark } from './marks';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
@@ -498,7 +498,9 @@ function renderPlayers(turn: Color, over: boolean): void {
 function fillPlayer(el: HTMLElement, color: Color, turn: Color, over: boolean): void {
   el.dataset.color = color;
   el.classList.toggle('is-active', !!ui.game && !over && turn === color);
-  el.querySelector('.player-name')!.textContent = nameOf(color);
+  // the site's Owner plays online with a 👑 after their name
+  const owner = !ui.bot && ui.online?.players[color]?.owner;
+  el.querySelector('.player-name')!.textContent = nameOf(color) + (owner ? ' 👑' : '');
   const info = ui.online?.players[color];
   el.querySelector('.player-rating')!.textContent = ui.bot
     ? color === ui.bot.color ? `(${ui.bot.elo})` : ''
@@ -909,6 +911,8 @@ function undo(): void {
   if (b) {
     stopBotThinking();
     b.tookBack = true;
+    botEval = null;
+    botSay('takeback');
   }
   try {
     // against a bot: back to the player's turn (the bot's reply and the player's move)
@@ -1113,7 +1117,11 @@ function commit(move: Move, { remote = false, animate = true }: { remote?: boole
   render();
   flushPremove();
   moveEffects(move, after, color);
-  if (ui.bot && !remote) void botTurn();
+  if (ui.bot && !remote) {
+    if (after?.kind === 'checkmate') botSay('lose', true);
+    else if (after?.kind === 'stalemate' || after?.kind === 'draw') botSay('draw', true);
+    void botTurn();
+  }
   if (ui.puzzle && !remote) puzzleMoved(move, after);
   else if (!ui.puzzle) tipsAfterMove(move, after, remote);
 }
@@ -1163,6 +1171,10 @@ function startBot(bot: Bot, choice: Color | 'random'): void {
   ui.flipped = you === 'b';
   engine.newGame();
   render();
+  botEval = null;
+  lastSaid = -Infinity;
+  hideBotSay();
+  botSay('start', true);
   void botTurn();
 }
 
@@ -1175,6 +1187,7 @@ function stopBotThinking(): void {
 function endBot(): void {
   if (!ui.bot) return;
   stopBotThinking();
+  hideBotSay();
   ui.bot = null;
 }
 
@@ -1191,9 +1204,16 @@ async function botTurn(): Promise<void> {
   const legal = safe(() => g.legalMoves(), [] as Move[]);
   const status = currentStatus();
   let uci: string | null = null;
+  let blundered = false;
   try {
-    const lines = await engine.search(b.fen, ui.records.map((r) => moveToUci(r.move)), searchFor(b.elo));
-    if (lines?.length) uci = chooseMove(b.elo, lines, legal.map(moveToUci));
+    const lines = await engine.search(b.fen, ui.records.map((r) => moveToUci(r.move)), searchFor(b.elo, b.bot.style));
+    if (lines?.length && token === botToken && ui.game === g) {
+      // your last move threw away 2+ pawns by the bot's reckoning: a blunder it can talk about
+      const evalNow = lines[0].score;
+      blundered = botEval !== null && Math.abs(evalNow) < 99000 && evalNow - botEval >= 200;
+      botEval = evalNow;
+      uci = chooseMove(b.elo, lines, legal.map(moveToUci), b.bot.style, traitsOf(g, legal));
+    }
   } catch (err) {
     console.error(err);
     if (token === botToken) b.failed = true;
@@ -1203,8 +1223,85 @@ async function botTurn(): Promise<void> {
   if (token !== botToken || ui.bot !== b || ui.game !== g) return; // taken back, or another game
   b.thinking = false;
   const move = uci ? findMove(g, uci) : undefined;
-  if (move) commit(move, { remote: true });
-  else render();
+  if (!move) return render();
+  commit(move, { remote: true });
+  const after = currentStatus();
+  if (after?.kind === 'checkmate') botSay('win', true);
+  else if (after?.kind === 'stalemate' || after?.kind === 'draw') botSay('draw', true);
+  else if (blundered) botSay('blunder');
+  else if (after?.kind === 'playing' && after.inCheck) botSay('check');
+  else if (move.captured) botSay('capture');
+}
+
+/** For a bot's style: what each candidate move does (tries it on the board and takes it back). */
+function traitsOf(g: ChessGame, legal: Move[]): (uci: string) => MoveTraits | null {
+  return (uci) => {
+    const m = legal.find((x) => moveToUci(x) === uci);
+    if (!m) return null;
+    let check = false;
+    let made = false;
+    try {
+      g.makeMove(m);
+      made = true;
+      const st = g.status();
+      check = st.kind === 'checkmate' || (st.kind === 'playing' && st.inCheck);
+    } catch {
+      // not worth a crash: no check then
+    } finally {
+      if (made) safe(() => g.undo(), undefined);
+    }
+    return { check, takes: m.captured ? VALUE[m.captured] : 0, mover: VALUE[m.piece] };
+  };
+}
+
+// ── What the bot says ───────────────────────────────────────────────────────
+// A speech bubble by the bot's name with one of its lines (bot.lines, set by
+// the Owner on the site): at the start, on checks, captures and your blunders,
+// takebacks and the result. At most one every 8 s, except the start and end.
+
+/** the bot's best line's eval after its last search (its point of view, centipawns) */
+let botEval: number | null = null;
+let lastSaid = -Infinity;
+let sayTimer = 0;
+const SAY_GAP = 8000;
+
+function botSay(moment: BotMoment, always = false): void {
+  const b = ui.bot;
+  if (!b) return;
+  const now = performance.now();
+  if (!always && now - lastSaid < SAY_GAP) return;
+  const text = botLine(b.bot, moment);
+  if (!text) return;
+  lastSaid = now;
+  const panel = [playerTop, playerBottom].find((p) => p.dataset.color === b.color) ?? playerTop;
+  hideBotSay();
+  const bubble = document.createElement('span');
+  bubble.className = 'bot-say';
+  bubble.dataset.at = panel === playerTop ? 'below' : 'above';
+  bubble.setAttribute('role', 'status');
+  bubble.textContent = text;
+  panel.append(bubble);
+  const ending = moment === 'win' || moment === 'lose' || moment === 'draw';
+  sayTimer = window.setTimeout(hideBotSay, ending ? 4500 : 3000);
+}
+
+function hideBotSay(): void {
+  clearTimeout(sayTimer);
+  for (const el of document.querySelectorAll('.bot-say')) el.remove();
+}
+
+/** The Owner's bot changes from the site (new bots, edits, hidden ones). Off the site: the built-in bots. */
+async function loadSiteBots(): Promise<void> {
+  try {
+    const r = await fetch('/api/chess?bots=1');
+    if (!r.ok) return;
+    const d = (await r.json()) as { bots?: unknown };
+    if (!Array.isArray(d.bots) || !d.bots.length) return;
+    applyBotChanges(d.bots);
+    renderBots();
+  } catch {
+    // keep the built-in bots
+  }
 }
 
 /** The Bots screen: a button per bot (✓ once beaten), and your side. */
@@ -3170,3 +3267,4 @@ void (async () => {
   }
 })();
 if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void startUp();
+void loadSiteBots();

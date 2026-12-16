@@ -15,6 +15,8 @@ interface Entry {
   rank: number;
   uid: string;
   name: string;
+  /** the site's Owner: a 👑 after the name */
+  owner?: boolean;
   avatar?: string | null;
   leagueRank?: Rank | null;
   provisional?: boolean;
@@ -60,7 +62,7 @@ function row(e: Entry, you: boolean): string {
   const pic = e.avatar ? `<img class="lb-pic" src="${esc(e.avatar)}" alt="" loading="lazy">` : `<span class="lb-pic lb-pic--none" aria-hidden="true">${esc(e.name.slice(0, 1).toUpperCase())}</span>`;
   return `<li class="lb-row${you ? ' you' : ''}${e.rank <= 3 ? ` top${e.rank}` : ''}">
     <span class="lb-place">${e.rank}</span>${pic}
-    <span class="lb-who"><b>${esc(e.name)}</b>${you ? ' <i>(you)</i>' : ''}<small>${record}</small></span>
+    <span class="lb-who"><b>${esc(e.name)}${e.owner ? ' <span class="lb-owner" title="Owner">👑</span>' : ''}</b>${you ? ' <i>(you)</i>' : ''}<small>${record}</small></span>
     <span class="lb-rank">${esc(rank)}</span></li>`;
 }
 

@@ -169,6 +169,7 @@ export class Room {
       seat?.who
         ? {
             name: seat.who.name,
+            ...(seat.who.owner ? { owner: true } : {}),
             ...(seat.rating
               ? { rating: seat.rating.r, provisional: seat.rating.provisional, rank: seat.rating.rank, placed: seat.rating.placed }
               : {}),

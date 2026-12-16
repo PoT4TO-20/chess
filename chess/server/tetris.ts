@@ -127,6 +127,8 @@ export type TetrisServerMessage =
       /** who is playing the round under way (someone who joined during it watches) */
       inRound: boolean[];
       names: (string | null)[];
+      /** which seats hold the site's Owner (shown with a 👑) */
+      owners: boolean[];
       connected: boolean[];
       ratings: (ShownRating | null)[];
       /** each seat's skin (null: classic) */
@@ -144,6 +146,8 @@ export type TetrisServerMessage =
   | {
       type: 't-presence';
       names: (string | null)[];
+      /** which seats hold the site's Owner (shown with a 👑) */
+      owners: boolean[];
       connected: boolean[];
       ratings: (ShownRating | null)[];
       /** each seat's skin (null: classic) */
@@ -444,6 +448,7 @@ export class TetrisRoom {
       public: this.isPublic,
       inRound: this.inRound.slice(),
       names: this.names(),
+      owners: this.owners(),
       connected: this.connected(),
       ratings: this.ratings(),
       skins: this.skins(),
@@ -509,6 +514,10 @@ export class TetrisRoom {
 
   names(): (string | null)[] {
     return this.seats.map((s) => s?.name ?? null);
+  }
+
+  owners(): boolean[] {
+    return this.seats.map((s) => Boolean(s?.who?.owner));
   }
 
   connected(): boolean[] {
@@ -870,6 +879,7 @@ export class TetrisRoom {
     this.broadcast({
       type: 't-presence',
       names: this.names(),
+      owners: this.owners(),
       connected: this.connected(),
       ratings: this.ratings(),
       skins: this.skins(),

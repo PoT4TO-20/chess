@@ -287,6 +287,19 @@ describe('rated games', () => {
     expect(bob.last('state')).toMatchObject({ rated: true });
   });
 
+  it("shows the site's Owner with the owner flag", async () => {
+    const lobby = new Lobby({ store: memoryStore(), ticketSecret: SECRET });
+    const alice = new FakeConn();
+    const bob = new FakeConn();
+    const owner = signTicket(SECRET, { uid: 'ua', name: 'Alice', owner: true }, Date.now() / 1000 + 600);
+    lobby.handle(alice, { type: 'create', tc: BLITZ, color: 'w', rated: true, ticket: owner });
+    lobby.handle(bob, { type: 'join', gameId: alice.last('state').gameId, ticket: ticket('ub', 'Bob') });
+    await vi.advanceTimersByTimeAsync(0);
+    const { players } = bob.last('players');
+    expect(players.w).toMatchObject({ name: 'Alice', owner: true });
+    expect(players.b?.owner).toBeUndefined();
+  });
+
   it('signed-out players and the same account can only watch', () => {
     const { lobby, gameId } = (() => {
       const lobby = new Lobby({ ticketSecret: SECRET });
