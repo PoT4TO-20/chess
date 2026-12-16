@@ -336,7 +336,7 @@ describe('rated games', () => {
     expect(await store.get('ub', 'blitz')).toBeNull();
   });
 
-  it('a computer player joining a phone player plays unranked', async () => {
+  it('a phone player and a computer player play ranked, each in their own league', async () => {
     const store = memoryStore();
     const lobby = new Lobby({ store, ticketSecret: SECRET });
     const alice = new FakeConn();
@@ -345,14 +345,16 @@ describe('rated games', () => {
     const { gameId } = alice.last('state');
     lobby.handle(bob, { type: 'join', gameId, ticket: ticket('ub', 'Bob') });
     const room = lobby.rooms.get(gameId)!;
-    expect(room.mixed).toBe(true);
-    expect(alice.has('mixed')).toBe(true);
-    expect(bob.last('state').mixed).toBe(true);
+    expect(room.mixed).toBe(false);
+    expect(alice.has('mixed')).toBe(false);
     let ply = 0;
     for (const uci of ['f2f3', 'e7e5', 'g2g4', 'd8h4']) lobby.handle(ply++ % 2 === 0 ? alice : bob, { type: 'move', uci, ply: ply - 1 });
     expect(room.result?.reason).toBe('checkmate');
-    expect(room.ratingDone).toBeNull();
-    expect(await store.get('ub', 'blitz')).toBeNull();
+    await room.ratingDone;
+    expect((await store.get('ua', 'blitz-mobile'))?.losses).toBe(1); // Alice, on a phone
+    expect((await store.get('ub', 'blitz'))?.wins).toBe(1); // Bob, on a computer
+    expect(await store.get('ua', 'blitz')).toBeNull();
+    expect(await store.get('ub', 'blitz-mobile')).toBeNull();
   });
 
   it('aborted and casual games are not rated', async () => {
@@ -415,16 +417,28 @@ describe('rated matchmaking', () => {
     expect(lobby.rooms.size).toBe(1);
   });
 
-  it("doesn't pair different time controls, devices, or the same account", async () => {
+  it("doesn't pair different time controls or the same account", async () => {
     const lobby = new Lobby({ ticketSecret: SECRET });
-    const conns = [new FakeConn(), new FakeConn(), new FakeConn(), new FakeConn()];
+    const conns = [new FakeConn(), new FakeConn(), new FakeConn()];
     lobby.handle(conns[0], { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
     lobby.handle(conns[1], { type: 'find', tc: RAPID, ticket: ticket('ub', 'Bob') });
-    lobby.handle(conns[2], { type: 'find', tc: BLITZ, ticket: ticket('uc', 'Cat'), mobile: true });
-    lobby.handle(conns[3], { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
+    lobby.handle(conns[2], { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(lobby.rooms.size).toBe(0);
     for (const c of conns) expect(c.has('state')).toBe(false);
+  });
+
+  it('pairs a phone with a computer: one queue, each rated in their own league', async () => {
+    const store = memoryStore();
+    const lobby = new Lobby({ store, ticketSecret: SECRET });
+    const pc = new FakeConn();
+    const phone = new FakeConn();
+    lobby.handle(pc, { type: 'find', tc: BLITZ, ticket: ticket('ua', 'Alice') });
+    lobby.handle(phone, { type: 'find', tc: BLITZ, ticket: ticket('uc', 'Cat'), mobile: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(lobby.rooms.size).toBe(1);
+    expect(pc.has('state')).toBe(true);
+    expect(phone.has('state')).toBe(true);
   });
 
   it('needs a ticket', async () => {

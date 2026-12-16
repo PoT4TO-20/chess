@@ -49,6 +49,8 @@ interface Seat {
   who: Identity | null;
   /** Their rating in this game's speed, for display (rated games only). */
   rating: ShownRating | null;
+  /** Playing on a phone: their ratings are the phone league's (blitz-mobile) */
+  mobile: boolean;
 }
 
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
@@ -77,9 +79,9 @@ export class Room {
   private offers: Partial<Record<OfferKind, Color>> = {};
   private ratingChange: RatingChange | null = null;
   readonly speed: Speed;
-  /** where this game's ratings go: the speed on the creator's kind of device */
+  /** the speed on the creator's kind of device (each player is rated in their own device's league) */
   readonly league: string;
-  /** rated, but a computer player met a phone player: played, not ranked */
+  /** no longer used: a phone and a computer play ranked games together (kept for old clients) */
   mixed = false;
   result: GameResult | null = null;
   lastActivity = Date.now();
@@ -101,9 +103,9 @@ export class Room {
   // ── Seats & connections ──────────────────────────────────────────────────
 
   /** Reserve a seat (optionally for a signed-in player) and return its token. */
-  addSeat(color: Color, who: Identity | null = null): string {
+  addSeat(color: Color, who: Identity | null = null, mobile = this.mobile): string {
     const token = newId(16);
-    this.seats[color] = { token, conns: new Set(), who, rating: null };
+    this.seats[color] = { token, conns: new Set(), who, rating: null, mobile };
     if (this.rated && who) void this.loadRating(color);
     this.armAbort();
     return token;
@@ -134,12 +136,8 @@ export class Room {
       } else if (empty && this.rated && who && taken?.who?.uid === who.uid) {
         conn.send({ type: 'error', message: "That's your own game: send the link to someone else." });
       } else if (empty) {
-        // a rated game stays in its creator's league: the other kind of device plays it unranked
-        if (this.rated && mobile !== this.mobile && !this.mixed) {
-          this.mixed = true;
-          this.broadcast({ type: 'mixed' });
-        }
-        this.addSeat(empty, who);
+        // a phone and a computer can meet: each is rated in their own device's league
+        this.addSeat(empty, who, mobile);
         color = empty;
       }
     }
@@ -212,7 +210,7 @@ export class Room {
     const seat = this.seats[color];
     if (!seat?.who) return;
     try {
-      const rec = (await this.lobby.store.get(seat.who.uid, this.league)) ?? freshRecord();
+      const rec = (await this.lobby.store.get(seat.who.uid, this.leagueOf(color))) ?? freshRecord();
       if (this.seats[color] !== seat) return;
       seat.rating = shown(rec);
       this.broadcast({ type: 'players', players: this.players() });
@@ -364,7 +362,7 @@ export class Room {
     for (const old of COLORS) {
       const seat = this.seats[old];
       if (!seat) continue;
-      const token = next.addSeat(other(old), seat.who);
+      const token = next.addSeat(other(old), seat.who, seat.mobile); // each keeps their device
       seat.conns.forEach((conn) => conn.send({ type: 'rematch', gameId: next.id, token }));
     }
     return null;
@@ -386,6 +384,11 @@ export class Room {
     if (this.rated && !this.mixed && result.reason !== 'aborted' && this.moves.length >= 2) this.ratingDone = this.rate(result);
   }
 
+  /** A player's league: this speed, on their kind of device. */
+  private leagueOf(color: Color): string {
+    return leagueId(this.speed, this.seats[color]?.mobile ?? this.mobile);
+  }
+
   /** Update both players' ratings, save them with a history entry each, and announce the change. */
   private async rate(result: GameResult): Promise<void> {
     const w = this.seats.w?.who;
@@ -393,7 +396,8 @@ export class Room {
     if (!w || !b || w.uid === b.uid) return;
     const store = this.lobby.store;
     try {
-      const [recW, recB] = await Promise.all([store.get(w.uid, this.league), store.get(b.uid, this.league)]);
+      const league = { w: this.leagueOf('w'), b: this.leagueOf('b') };
+      const [recW, recB] = await Promise.all([store.get(w.uid, league.w), store.get(b.uid, league.b)]);
       const before = { w: recW ?? freshRecord(), b: recB ?? freshRecord() };
       const score = result.winner === 'w' ? 1 : result.winner === 'b' ? 0 : 0.5;
       const now = Date.now();
@@ -405,7 +409,7 @@ export class Room {
         return {
           at: now,
           speed: this.speed,
-          league: this.league,
+          league: league[color],
           gameId: this.id,
           color,
           oppUid: opp.uid,
@@ -417,8 +421,8 @@ export class Room {
           tc: this.tc,
         };
       };
-      await store.save(w.uid, this.league, after.w, entry('w'));
-      await store.save(b.uid, this.league, after.b, entry('b'));
+      await store.save(w.uid, league.w, after.w, entry('w'));
+      await store.save(b.uid, league.b, after.b, entry('b'));
 
       this.ratingChange = { w: changeShown(before.w, after.w), b: changeShown(before.b, after.b) };
       for (const c of COLORS) {
@@ -454,7 +458,7 @@ export class Lobby {
   private where = new Map<Conn, Room>();
   readonly store: RatingStore;
   private ticketSecret: string | undefined;
-  /** rated matchmaking: one queue per time control and device kind ("60000+2000", "60000+2000-m") */
+  /** rated matchmaking: one queue per time control ("60000+2000"), phones and computers together */
   private queues = new Map<string, MatchQueue<Conn>>();
   /** which queue each searching connection is in (also: a search still loading its rating) */
   private searching = new Map<Conn, string>();
@@ -543,7 +547,7 @@ export class Lobby {
     if (error) conn.send({ type: 'error', message: error });
   }
 
-  /** Look for a rated opponent with the same time control on the same kind of device. */
+  /** Look for a rated opponent with the same time control, on any kind of device. */
   private async find(conn: Conn, rawTc: unknown, ticket: unknown, mobile: boolean): Promise<void> {
     const tc = validTimeControl(rawTc);
     if (!tc) return conn.send({ type: 'error', message: 'Invalid time control' });
@@ -551,7 +555,7 @@ export class Lobby {
     const who = verifyTicket(ticket, this.ticketSecret);
     if (!who) return conn.send({ type: 'error', message: 'Sign in on the site to play rated games.' });
     this.disconnect(conn); // out of any room or other search
-    const key = `${tc.initialMs}+${tc.incrementMs}${mobile ? '-m' : ''}`;
+    const key = `${tc.initialMs}+${tc.incrementMs}`;
     this.searching.set(conn, key);
     let rating = 1500;
     try {
@@ -564,14 +568,14 @@ export class Lobby {
     let queue = this.queues.get(key);
     if (!queue) {
       queue = new MatchQueue<Conn>(
-        (a, b) => this.startRated(tc, mobile, a, b),
+        (a, b) => this.startRated(tc, a, b),
         (entries) => {
           for (const e of entries) e.conn.send({ type: 'searching', count: entries.length });
         },
       );
       this.queues.set(key, queue);
     }
-    queue.add({ conn, who, rating, since: Date.now() });
+    queue.add({ conn, who, rating, since: Date.now(), mobile });
   }
 
   private unfind(conn: Conn): void {
@@ -582,15 +586,15 @@ export class Lobby {
   }
 
   /** Two players matched: a rated room with random colours, and both are in it. */
-  private startRated(tc: TimeControl, mobile: boolean, a: QueueEntry<Conn>, b: QueueEntry<Conn>): void {
+  private startRated(tc: TimeControl, a: QueueEntry<Conn>, b: QueueEntry<Conn>): void {
     this.searching.delete(a.conn);
     this.searching.delete(b.conn);
-    const room = this.createRoom(tc, true, mobile);
     const [w, bl] = Math.random() < 0.5 ? [a, b] : [b, a];
-    const wToken = room.addSeat('w', w.who);
-    const bToken = room.addSeat('b', bl.who);
-    this.enter(w.conn, room, wToken, w.who, mobile);
-    this.enter(bl.conn, room, bToken, bl.who, mobile);
+    const room = this.createRoom(tc, true, w.mobile === true);
+    const wToken = room.addSeat('w', w.who, w.mobile === true);
+    const bToken = room.addSeat('b', bl.who, bl.mobile === true);
+    this.enter(w.conn, room, wToken, w.who, w.mobile === true);
+    this.enter(bl.conn, room, bToken, bl.who, bl.mobile === true);
   }
 
   disconnect(conn: Conn): void {
