@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMoves, pickElo, plainSan, searchFor } from '../src/bot/bots';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, lineSide, mirrorMove, openingMoves, pickElo, plainSan, searchFor } from '../src/bot/bots';
 
 // three near-equal candidates (within the style margin) and one far worse
 const LINES = [
@@ -79,35 +79,46 @@ describe("the Owner's bot changes", () => {
 describe('openings and pictures', () => {
   afterEach(() => applyBotChanges([]));
 
-  it('plays its line while you follow it', () => {
-    const bot = { ...BUILTIN_BOTS[0], opening: [['e4', 'e5', 'Nf3', 'Nc6', 'Bc4']] };
-    expect(openingMoves(bot, [])).toEqual(['e4']);
-    expect(openingMoves(bot, ['e4', 'e5'])).toEqual(['Nf3']);
-    expect(openingMoves(bot, ['e4', 'e5', 'Nf3', 'Nc6+'])).toEqual(['Bc4']); // check marks don't matter
-    expect(openingMoves(bot, ['e4', 'c5'])).toEqual([]); // you left the line
-    expect(openingMoves(bot, ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'])).toEqual([]); // the line is over
+  it('plays its own moves in order, whatever you play', () => {
+    const bot = { ...BUILTIN_BOTS[0], opening: [['d4', 'Bf4', 'e3', 'Nf3']] };
+    expect(openingMoves(bot, [])).toEqual(['d4']);
+    expect(openingMoves(bot, ['d4'])).toEqual(['Bf4']);
+    expect(openingMoves(bot, ['d4+', 'Bf4'])).toEqual(['e3']); // check marks don't matter
+    expect(openingMoves(bot, ['d4', 'Bf4', 'e3', 'Nf3'])).toEqual([]); // the line is over
+    expect(openingMoves(bot, ['e4'])).toEqual([]); // it played something else: the book is done
     expect(openingMoves(BUILTIN_BOTS[0], [])).toEqual([]); // no book
     expect(plainSan('0-0+')).toBe('O-O');
   });
 
-  it('answers your move by its book, and picks among choices', () => {
-    const bot = {
-      ...BUILTIN_BOTS[0],
-      opening: [
-        ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4/Bb5'],
-        ['e4', 'c5', 'Nf3', 'd6/Nc6', 'd4'],
-        ['e4', 'e6/c6', 'd4'],
-      ],
-    };
-    expect(openingMoves(bot, ['e4', 'e5', 'Nf3', 'Nc6']).sort()).toEqual(['Bb5', 'Bc4']);
-    expect(openingMoves(bot, ['e4', 'c5'])).toEqual(['Nf3']);
-    expect(openingMoves(bot, ['e4', 'c5', 'Nf3', 'Nc6'])).toEqual(['d4']); // either of your choices keeps it going
-    expect(openingMoves(bot, ['e4', 'c6'])).toEqual(['d4']);
-    expect(openingMoves(bot, ['e4', 'd5'])).toEqual([]); // no line for that: it thinks for itself
-    // playing Black, from the first move
-    const black = { ...BUILTIN_BOTS[0], opening: [['e4', 'c5'], ['d4', 'Nf6'], ['c4/Nf3', 'e5/Nf6']] };
-    expect(openingMoves(black, ['d4'])).toEqual(['Nf6']);
-    expect(openingMoves(black, ['Nf3']).sort()).toEqual(['Nf6', 'e5']);
+  it('skips a move it cannot play yet, and keeps to the line', () => {
+    const bot = { ...BUILTIN_BOTS[0], opening: [['d4', 'Bf4', 'e3', 'Nf3']] };
+    // Bf4 blocked (say a pawn on e3 is in the way): it goes on with e3
+    expect(openingMoves(bot, ['d4'], (san) => san !== 'Bf4')).toEqual(['e3']);
+    // then the skipped Bf4 stays skipped
+    expect(openingMoves(bot, ['d4', 'e3'])).toEqual(['Nf3']);
+    // nothing left it can play: it thinks for itself
+    expect(openingMoves(bot, ['d4'], () => false)).toEqual([]);
+  });
+
+  it('plays a line written for one side mirrored on the other', () => {
+    const white = { ...BUILTIN_BOTS[0], opening: [['d4', 'Bf4', 'e3', 'Nf3']] };
+    expect(openingMoves(white, [], undefined, 'b')).toEqual(['d5']);
+    expect(openingMoves(white, ['d5', 'Bf5'], undefined, 'b')).toEqual(['e6']);
+    const black = { ...BUILTIN_BOTS[0], opening: [['e5', 'Nc6', 'Bc5']] };
+    expect(lineSide(black.opening[0])).toBe('b');
+    expect(lineSide(['O-O'])).toBe('w');
+    expect(openingMoves(black, ['e5'], undefined, 'b')).toEqual(['Nc6']);
+    expect(openingMoves(black, ['e4'], undefined, 'w')).toEqual(['Nc3']);
+    expect(mirrorMove('exd4/Nf3+')).toBe('exd5/Nf6+');
+  });
+
+  it('is the same as White or Black, and picks among choices and lines', () => {
+    const bot = { ...BUILTIN_BOTS[0], opening: [['e4', 'Nf3', 'Bc4/Bb5'], ['d4', 'c4']] };
+    // first move of either line, as White or as Black (it only sees its own moves)
+    expect(openingMoves(bot, []).sort()).toEqual(['d4', 'e4']);
+    expect(openingMoves(bot, ['e4'])).toEqual(['Nf3']);
+    expect(openingMoves(bot, ['e4', 'Nf3']).sort()).toEqual(['Bb5', 'Bc4']);
+    expect(openingMoves(bot, ['d4'])).toEqual(['c4']);
   });
 
   it('built-ins keep their drawn pictures unless one was uploaded', () => {
