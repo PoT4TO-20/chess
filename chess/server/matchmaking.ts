@@ -16,6 +16,8 @@ export interface QueueEntry<C> {
   who: Identity;
   rating: number;
   since: number;
+  /** on a phone (chess: their own device's league; the queue is shared) */
+  mobile?: boolean;
 }
 
 export const PAIR_TICK_MS = 1000;
