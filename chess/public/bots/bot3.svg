@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><!-- Rook-ie: a young fox -->
+<defs><radialGradient id="bg" cx=".5" cy=".35" r=".7"><stop offset="0" stop-color="#cfe8b8"/><stop offset="1" stop-color="#6f9e57"/></radialGradient></defs>
+<circle cx="48" cy="48" r="48" fill="url(#bg)"/>
+<path d="M18 18l22 16-16 12z" fill="#e8742c"/><path d="M78 18L56 34l16 12z" fill="#e8742c"/>
+<path d="M22 24l12 10-8 6z" fill="#3a2418"/><path d="M74 24L62 34l8 6z" fill="#3a2418"/>
+<path d="M48 26c18 0 30 12 30 26 0 8-8 14-14 18l-16 12-16-12c-6-4-14-10-14-18 0-14 12-26 30-26z" fill="#f08a3c"/>
+<path d="M18 52c4 10 16 14 22 16l8 14 8-14c6-2 18-6 22-16-6 6-16 6-22 4l-8 4-8-4c-6 2-16 2-22-4z" fill="#fff5ea"/>
+<ellipse cx="38" cy="50" rx="3.6" ry="4.4" fill="#2b1a10"/><ellipse cx="58" cy="50" rx="3.6" ry="4.4" fill="#2b1a10"/>
+<circle cx="39.2" cy="48.6" r="1.2" fill="#fff"/><circle cx="59.2" cy="48.6" r="1.2" fill="#fff"/>
+<ellipse cx="48" cy="72" rx="5" ry="3.6" fill="#2b1a10"/>
+</svg>

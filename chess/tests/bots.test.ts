@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, pickElo, searchFor } from '../src/bot/bots';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMove, pickElo, plainSan, searchFor } from '../src/bot/bots';
 
 // three near-equal candidates (within the style margin) and one far worse
 const LINES = [
@@ -69,5 +69,33 @@ describe("the Owner's bot changes", () => {
     applyBotChanges([]);
     expect(BOTS).toEqual(BUILTIN_BOTS);
     expect(botLine(BOT_BY_ID.bot6, 'win')).toBe('Inevitable.');
+  });
+});
+
+describe('openings and pictures', () => {
+  afterEach(() => applyBotChanges([]));
+
+  it('plays its line while you follow it', () => {
+    const bot = { ...BUILTIN_BOTS[0], opening: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'] };
+    expect(openingMove(bot, [])).toBe('e4');
+    expect(openingMove(bot, ['e4', 'e5'])).toBe('Nf3');
+    expect(openingMove(bot, ['e4', 'e5', 'Nf3', 'Nc6+'])).toBe('Bc4'); // check marks don't matter
+    expect(openingMove(bot, ['e4', 'c5'])).toBeNull(); // you left the line
+    expect(openingMove(bot, ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'])).toBeNull(); // the line is over
+    expect(openingMove(BUILTIN_BOTS[0], [])).toBeNull(); // no line
+    expect(plainSan('0-0+')).toBe('O-O');
+  });
+
+  it('built-ins keep their drawn pictures unless one was uploaded', () => {
+    expect(BUILTIN_BOTS[2].pic).toBe('bots/bot3.svg');
+    applyBotChanges([
+      { id: 'bot1', name: 'Pebble', avatar: '🐣', elo: 400, winXp: 40 },
+      { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: 800, winXp: 70, pic: 'abc123' },
+      { id: 'c-abc123', name: 'Spud', avatar: '🥔', elo: 900, winXp: 9, opening: ['d4', 'd5', '<b>'] },
+    ]);
+    expect(BOT_BY_ID.bot1.pic).toBe('bots/bot1.svg');
+    expect(BOT_BY_ID.bot2.pic).toBe('/api/chess?botpic=bot2&v=abc123');
+    expect(BOT_BY_ID['c-abc123'].pic).toBeUndefined();
+    expect(BOT_BY_ID['c-abc123'].opening).toEqual(['d4', 'd5']);
   });
 });

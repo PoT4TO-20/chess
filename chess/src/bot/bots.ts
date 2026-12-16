@@ -25,8 +25,12 @@ export type BotLines = Partial<Record<BotMoment, string[]>>;
 export interface Bot {
   id: string;
   name: string;
-  /** Emoji shown as its picture. */
+  /** Emoji: its picture when it has no image (and in plain text). */
   avatar: string;
+  /** Its picture: a URL (built-ins: drawn ones in public/bots; the Owner can upload others). */
+  pic?: string;
+  /** Moves it always opens with, in SAN, both sides' (e.g. e4 e5 Nf3): played while you follow them. */
+  opening?: string[];
   /** its strength */
   elo: number;
   about: string;
@@ -132,7 +136,10 @@ const DEFAULT_LINES: Record<string, BotLines> = {
     draw: ['You held. Not bad.'],
   },
 };
-for (const b of BUILTIN_BOTS) b.lines = DEFAULT_LINES[b.id] ?? {};
+for (const b of BUILTIN_BOTS) {
+  b.lines = DEFAULT_LINES[b.id] ?? {};
+  b.pic = `bots/${b.id}.svg`; // relative to the game's page (public/bots)
+}
 
 /** The bots on offer: the built-ins with the Owner's changes (applyBotChanges). */
 export let BOTS: Bot[] = BUILTIN_BOTS.slice();
@@ -154,9 +161,13 @@ function siteBot(raw: unknown): (Bot & { hidden: boolean }) | null {
     const list = Array.isArray(src[m]) ? (src[m] as unknown[]).filter((t): t is string => typeof t === 'string' && !!t).map((t) => t.slice(0, 80)) : [];
     if (list.length) lines[m] = list;
   }
+  const opening = Array.isArray(r.opening) ? r.opening.filter((t): t is string => typeof t === 'string' && /^[A-Za-z0-9+#=\-]{2,8}$/.test(t)).slice(0, 40) : [];
   return {
     id: r.id,
     name: r.name.slice(0, 24),
+    // an uploaded picture, served by the site (versioned, so it can be cached for good)
+    ...(typeof r.pic === 'string' && /^[a-z0-9]{1,16}$/.test(r.pic) ? { pic: `/api/chess?botpic=${encodeURIComponent(r.id)}&v=${r.pic}` } : {}),
+    ...(opening.length ? { opening } : {}),
     avatar: typeof r.avatar === 'string' && r.avatar ? r.avatar.slice(0, 8) : '🤖',
     elo: Math.round(Math.max(100, Math.min(3200, elo))),
     about: typeof r.about === 'string' ? r.about.slice(0, 80) : '',
@@ -178,7 +189,7 @@ export function applyBotChanges(changes: unknown): void {
   for (const b of BUILTIN_BOTS) {
     const c = byId.get(b.id);
     if (!c) out.push(b);
-    else if (!c.hidden) out.push(stripHidden(c));
+    else if (!c.hidden) out.push({ ...stripHidden(c), pic: c.pic ?? b.pic }); // its drawn picture unless one was uploaded
   }
   for (const c of list) if (!BUILTIN_BOTS.some((b) => b.id === c.id) && !c.hidden) out.push(stripHidden(c));
   BOTS = out;
@@ -288,4 +299,18 @@ export function chooseMove(
 export function thinkDelay(legalCount: number, inCheck: boolean): number {
   const base = 350 + Math.random() * 600;
   return Math.round(base + Math.min(500, legalCount * 8) + (inCheck ? 250 : 0));
+}
+
+/** Tidy SAN for comparing: no check marks or annotations, castling with letter O. */
+export const plainSan = (san: string) => san.replace(/[+#!?]/g, '').replace(/0/g, 'O');
+
+/**
+ * The bot's next opening move, if the game so far (SAN, both sides) follows its
+ * opening line and the line goes on; null once you leave it (or it ends).
+ */
+export function openingMove(bot: Bot, played: string[]): string | null {
+  const line = bot.opening;
+  if (!line?.length || played.length >= line.length) return null;
+  for (let i = 0; i < played.length; i++) if (plainSan(played[i]) !== plainSan(line[i])) return null;
+  return plainSan(line[played.length]);
 }
