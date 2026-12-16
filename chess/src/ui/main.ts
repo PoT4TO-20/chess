@@ -912,6 +912,7 @@ function undo(): void {
     stopBotThinking();
     b.tookBack = true;
     botEval = null;
+    botMood = 'even';
     botSay('takeback');
   }
   try {
@@ -1172,8 +1173,9 @@ function startBot(bot: Bot, choice: Color | 'random'): void {
   engine.newGame();
   render();
   botEval = null;
+  botMood = 'even';
   lastSaid = -Infinity;
-  hideBotSay();
+  resetBotCoach();
   botSay('start', true);
   void botTurn();
 }
@@ -1187,8 +1189,8 @@ function stopBotThinking(): void {
 function endBot(): void {
   if (!ui.bot) return;
   stopBotThinking();
-  hideBotSay();
   ui.bot = null;
+  resetBotCoach();
 }
 
 /** If it's the bot's turn: let the engine think, wait a natural moment, then play its move. */
@@ -1204,14 +1206,10 @@ async function botTurn(): Promise<void> {
   const legal = safe(() => g.legalMoves(), [] as Move[]);
   const status = currentStatus();
   let uci: string | null = null;
-  let blundered = false;
   try {
     const lines = await engine.search(b.fen, ui.records.map((r) => moveToUci(r.move)), searchFor(b.elo, b.bot.style));
     if (lines?.length && token === botToken && ui.game === g) {
-      // your last move threw away 2+ pawns by the bot's reckoning: a blunder it can talk about
-      const evalNow = lines[0].score;
-      blundered = botEval !== null && Math.abs(evalNow) < 99000 && evalNow - botEval >= 200;
-      botEval = evalNow;
+      reactToYourMove(lines, legal.length);
       uci = chooseMove(b.elo, lines, legal.map(moveToUci), b.bot.style, traitsOf(g, legal));
     }
   } catch (err) {
@@ -1228,7 +1226,6 @@ async function botTurn(): Promise<void> {
   const after = currentStatus();
   if (after?.kind === 'checkmate') botSay('win', true);
   else if (after?.kind === 'stalemate' || after?.kind === 'draw') botSay('draw', true);
-  else if (blundered) botSay('blunder');
   else if (after?.kind === 'playing' && after.inCheck) botSay('check');
   else if (move.captured) botSay('capture');
 }
@@ -1255,39 +1252,73 @@ function traitsOf(g: ChessGame, legal: Move[]): (uci: string) => MoveTraits | nu
 }
 
 // ── What the bot says ───────────────────────────────────────────────────────
-// A speech bubble by the bot's name with one of its lines (bot.lines, set by
-// the Owner on the site): at the start, on checks, captures and your blunders,
-// takebacks and the result. At most one every 8 s, except the start and end.
+// The bot's coach card in the side panel (#bot-coach): its face and a speech
+// bubble with one of its lines (bot.lines, set by the Owner on the site). It
+// talks at the start, about your move (a blunder, a good move), when it gets
+// ahead or behind, when it thinks hard, on its checks and captures, your
+// takebacks and the result. At most one line every 6 s, except the start and end;
+// the last line stays until the next.
 
 /** the bot's best line's eval after its last search (its point of view, centipawns) */
 let botEval: number | null = null;
+/** what it last said about the score, so "I'm winning" isn't said every move */
+let botMood: 'even' | 'winning' | 'losing' = 'even';
 let lastSaid = -Infinity;
-let sayTimer = 0;
-const SAY_GAP = 8000;
+const SAY_GAP = 6000;
+const coachEl = document.getElementById('bot-coach');
+
+/** After its search, before its move: what the bot thinks of your last move and the game. */
+function reactToYourMove(lines: { uci: string; score: number }[], legalCount: number): void {
+  const evalNow = lines[0].score;
+  const mate = Math.abs(evalNow) >= 99000;
+  const before = botEval;
+  botEval = evalNow;
+  if (before !== null && !mate && evalNow - before >= 200) return botSay('blunder'); // you gave away 2+ pawns
+  if (before !== null && !mate && before - evalNow >= 80) return botSay('good'); // better than it expected
+  if (botMood === 'winning' && evalNow < 100) botMood = 'even';
+  if (botMood === 'losing' && evalNow > -100) botMood = 'even';
+  if (botMood !== 'winning' && evalNow > 300) {
+    botMood = 'winning';
+    return botSay('winning');
+  }
+  if (botMood !== 'losing' && evalNow < -300) {
+    botMood = 'losing';
+    return botSay('losing');
+  }
+  const close = lines.length > 1 ? lines[0].score - lines[1].score < 30 : legalCount >= 30;
+  if (close && ui.records.length >= 16 && Math.random() < 0.25) botSay('thinking');
+}
 
 function botSay(moment: BotMoment, always = false): void {
   const b = ui.bot;
-  if (!b) return;
+  if (!b || !coachEl) return;
   const now = performance.now();
   if (!always && now - lastSaid < SAY_GAP) return;
   const text = botLine(b.bot, moment);
   if (!text) return;
   lastSaid = now;
-  const panel = [playerTop, playerBottom].find((p) => p.dataset.color === b.color) ?? playerTop;
-  hideBotSay();
-  const bubble = document.createElement('span');
-  bubble.className = 'bot-say';
-  bubble.dataset.at = panel === playerTop ? 'below' : 'above';
-  bubble.setAttribute('role', 'status');
-  bubble.textContent = text;
-  panel.append(bubble);
-  const ending = moment === 'win' || moment === 'lose' || moment === 'draw';
-  sayTimer = window.setTimeout(hideBotSay, ending ? 4500 : 3000);
+  const say = coachEl.querySelector<HTMLElement>('.bc-say')!;
+  say.textContent = text;
+  say.classList.remove('is-idle');
+  // the face hops, the bubble pops (restart the animation)
+  coachEl.classList.remove('is-talking');
+  void coachEl.offsetWidth;
+  coachEl.classList.add('is-talking');
 }
 
-function hideBotSay(): void {
-  clearTimeout(sayTimer);
-  for (const el of document.querySelectorAll('.bot-say')) el.remove();
+/** The card for this bot game (or hidden): its face, name and Elo, and its blurb until it speaks. */
+function resetBotCoach(): void {
+  if (!coachEl) return;
+  const b = ui.bot;
+  coachEl.hidden = !b;
+  coachEl.classList.remove('is-talking');
+  if (!b) return;
+  coachEl.querySelector('.bc-face')!.textContent = b.bot.avatar;
+  coachEl.querySelector('.bc-name')!.textContent = b.bot.name;
+  coachEl.querySelector('.bc-elo')!.textContent = String(b.elo);
+  const say = coachEl.querySelector<HTMLElement>('.bc-say')!;
+  say.textContent = b.bot.about;
+  say.classList.add('is-idle');
 }
 
 /** The Owner's bot changes from the site (new bots, edits, hidden ones). Off the site: the built-in bots. */
@@ -1322,7 +1353,7 @@ function renderBots(): void {
       left.textContent = `${bot.avatar} ${bot.name}${beaten.has(bot.id) ? ' ✓' : ''}`;
       const right = document.createElement('span');
       right.className = 'bot-elo';
-      right.textContent = `${bot.elo[0]}–${bot.elo[1]}`;
+      right.textContent = String(bot.elo);
       if (i < 9) {
         const kbd = document.createElement('kbd');
         kbd.textContent = String(i + 1);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, searchFor } from '../src/bot/bots';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, pickElo, searchFor } from '../src/bot/bots';
 
 // three near-equal candidates (within the style margin) and one far worse
 const LINES = [
@@ -42,17 +42,27 @@ describe("the Owner's bot changes", () => {
 
   it('edits, hides and adds bots', () => {
     applyBotChanges([
-      { id: 'bot1', name: 'Pebbles', avatar: '🐥', elo: [300, 500], about: 'x', winXp: 30, style: 'aggressive', lines: { start: ['Hello!'] } },
-      { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: [800, 1000], about: '', winXp: 70, hidden: true },
+      { id: 'bot1', name: 'Pebbles', avatar: '🐥', elo: 300, about: 'x', winXp: 30, style: 'aggressive', lines: { start: ['Hello!'] } },
+      { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: 800, about: '', winXp: 70, hidden: true },
       { id: 'c-abc123', name: 'Spud Jr', avatar: '🥔', elo: [1000, 1100], about: 'New', winXp: 90, style: 'nonsense', lines: { win: ['Mash!'] } },
+      { id: 'bot5', deleted: true },
       { id: 'broken' },
     ]);
-    expect(BOTS.map((b) => b.id)).toEqual(['bot1', 'bot3', 'bot4', 'bot5', 'bot6', 'c-abc123']);
+    expect(BOTS.map((b) => b.id)).toEqual(['bot1', 'bot3', 'bot4', 'bot6', 'c-abc123']);
+    // an old range [lo, hi] counts as its low end
+    expect(BOT_BY_ID['c-abc123'].elo).toBe(1000);
+    expect(BOT_BY_ID.bot1.elo).toBe(300);
     expect(BOT_BY_ID.bot1).toMatchObject({ name: 'Pebbles', style: 'aggressive' });
     expect(botLine(BOT_BY_ID.bot1, 'start')).toBe('Hello!');
     expect(botLine(BOT_BY_ID.bot1, 'win')).toBeNull();
     expect(BOT_BY_ID['c-abc123'].style).toBe('balanced');
     expect(BOT_BY_ID.bot2).toBeUndefined();
+  });
+
+  it('built-ins have one Elo each', () => {
+    expect(BUILTIN_BOTS.map((b) => b.elo)).toEqual([400, 800, 1200, 1600, 2000, 2500]);
+    expect(pickElo(BUILTIN_BOTS[2])).toBe(1200);
+    expect(BUILTIN_BOTS.every((b) => b.lines?.good?.length && b.lines?.thinking?.length)).toBe(true);
   });
 
   it('keeps the built-ins (with their lines) without changes', () => {

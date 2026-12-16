@@ -1,5 +1,5 @@
-// The bots: edit this list to rename them or change their strength. Each game
-// picks an Elo inside the bot's range. From 1320 up Stockfish limits itself
+// The bots: edit this list to rename them or change their strength (one Elo
+// each). From 1320 up Stockfish limits itself
 // (UCI_Elo); below that, the bot searches shallowly and sometimes plays one of
 // the engine's weaker candidate moves, more often the lower its Elo, so it
 // makes human-looking mistakes rather than random moves.
@@ -15,8 +15,11 @@ export type BotStyle = 'balanced' | 'aggressive' | 'defensive' | 'trader';
 export const BOT_STYLES: BotStyle[] = ['balanced', 'aggressive', 'defensive', 'trader'];
 
 /** When a bot says something: a line picked at random from that moment's list. */
-export type BotMoment = 'start' | 'check' | 'capture' | 'blunder' | 'takeback' | 'win' | 'lose' | 'draw';
-export const BOT_MOMENTS: BotMoment[] = ['start', 'check', 'capture', 'blunder', 'takeback', 'win', 'lose', 'draw'];
+export type BotMoment =
+  | 'start' | 'check' | 'capture' | 'blunder' | 'good' | 'thinking' | 'winning' | 'losing' | 'takeback' | 'win' | 'lose' | 'draw';
+export const BOT_MOMENTS: BotMoment[] = [
+  'start', 'check', 'capture', 'blunder', 'good', 'thinking', 'winning', 'losing', 'takeback', 'win', 'lose', 'draw',
+];
 export type BotLines = Partial<Record<BotMoment, string[]>>;
 
 export interface Bot {
@@ -24,7 +27,8 @@ export interface Bot {
   name: string;
   /** Emoji shown as its picture. */
   avatar: string;
-  elo: [number, number];
+  /** its strength */
+  elo: number;
   about: string;
   /** XP for beating it (on top of the XP for a finished game). */
   winXp: number;
@@ -36,12 +40,12 @@ export interface Bot {
 
 /** The built-in bots, before the Owner's changes from the site (applyBotChanges). */
 export const BUILTIN_BOTS: Bot[] = [
-  { id: 'bot1', name: 'Pebble', avatar: '🐣', elo: [400, 600], about: 'Just learned how the pieces move', winXp: 40 },
-  { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: [800, 1000], about: 'Knows the rules, misses a lot', winXp: 70 },
-  { id: 'bot3', name: 'Rook-ie', avatar: '🦊', elo: [1200, 1400], about: 'A solid club beginner', winXp: 100 },
-  { id: 'bot4', name: 'Gambit', avatar: '🦉', elo: [1600, 1800], about: 'Sees tactics, punishes loose pieces', winXp: 140 },
-  { id: 'bot5', name: 'Bishop Prime', avatar: '🐉', elo: [2000, 2200], about: 'Expert: plans, traps and endgames', winXp: 190 },
-  { id: 'bot6', name: 'Deep Spud', avatar: '👾', elo: [2500, 2800], about: 'Master strength. Good luck', winXp: 250 },
+  { id: 'bot1', name: 'Pebble', avatar: '🐣', elo: 400, about: 'Just learned how the pieces move', winXp: 40 },
+  { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: 800, about: 'Knows the rules, misses a lot', winXp: 70 },
+  { id: 'bot3', name: 'Rook-ie', avatar: '🦊', elo: 1200, about: 'A solid club beginner', winXp: 100 },
+  { id: 'bot4', name: 'Gambit', avatar: '🦉', elo: 1600, about: 'Sees tactics, punishes loose pieces', winXp: 140 },
+  { id: 'bot5', name: 'Bishop Prime', avatar: '🐉', elo: 2000, about: 'Expert: plans, traps and endgames', winXp: 190 },
+  { id: 'bot6', name: 'Deep Spud', avatar: '👾', elo: 2500, about: 'Master strength. Good luck', winXp: 250 },
 ];
 
 /** The built-in bots' lines (the Owner can change them on the site's Owner tools page). */
@@ -50,6 +54,10 @@ const DEFAULT_LINES: Record<string, BotLines> = {
     start: ['Hi! Is the horsey the one that jumps?', 'I just learned this game. Be nice!'],
     capture: ['Ooh, I got one!', 'Yum!'],
     blunder: ['Wait, can I take that?'],
+    good: ['Whoa, how did you see that?', 'Ooh, sneaky!'],
+    thinking: ['Hmm… which one is the horsey again?'],
+    winning: ['Am I… winning? Yay!'],
+    losing: ['Uh oh. My pieces keep disappearing.'],
     takeback: ['Do-overs are fine by me!'],
     win: ['I won?! Wow!'],
     lose: ['Good game! You’re really good.'],
@@ -60,6 +68,10 @@ const DEFAULT_LINES: Record<string, BotLines> = {
     check: ['Check. Beep.'],
     capture: ['Piece acquired.'],
     blunder: ['Error detected in your move.'],
+    good: ['Unexpected input. Impressive.'],
+    thinking: ['Processing… processing…', 'Calculating. Please wait.'],
+    winning: ['Advantage detected. Beep!'],
+    losing: ['Warning: position critical.'],
     takeback: ['Rewinding…'],
     win: ['Victory computed.'],
     lose: ['Shutting down in shame.'],
@@ -70,6 +82,10 @@ const DEFAULT_LINES: Record<string, BotLines> = {
     check: ['Check!'],
     capture: ['I’ll take that, thanks.'],
     blunder: ['Hmm, are you sure about that one?'],
+    good: ['Nice move!', 'Ooh, good one.'],
+    thinking: ['Let me think about this one…'],
+    winning: ['I think I’m doing well here!'],
+    losing: ['This isn’t going my way…'],
     takeback: ['Sure, take it back.'],
     win: ['Got you this time!'],
     lose: ['Well played. I’ll get you next time.'],
@@ -80,6 +96,10 @@ const DEFAULT_LINES: Record<string, BotLines> = {
     check: ['Check. Mind your king.'],
     capture: ['A loose piece is a lost piece.'],
     blunder: ['I see something there…'],
+    good: ['Sharp. I didn’t see that.'],
+    thinking: ['Interesting position…', 'So many tactics here.'],
+    winning: ['Your position is crumbling.'],
+    losing: ['You’re outplaying me. For now.'],
     takeback: ['Taking it back? Wise.'],
     win: ['Tactics decide games.'],
     lose: ['Impressive. You saw further than me.'],
@@ -89,6 +109,10 @@ const DEFAULT_LINES: Record<string, BotLines> = {
     start: ['Every move has a plan.', 'Let’s see what you know.'],
     check: ['Check.'],
     blunder: ['That was a mistake.'],
+    good: ['A strong move.', 'Precise.'],
+    thinking: ['A critical moment.'],
+    winning: ['The plan is working.'],
+    losing: ['You’ve earned this advantage.'],
     takeback: ['I’ll allow it.'],
     win: ['As planned.'],
     lose: ['You outplayed me. Well done.'],
@@ -98,6 +122,10 @@ const DEFAULT_LINES: Record<string, BotLines> = {
     start: ['Good luck. You’ll need it.', 'I’ve calculated this already.'],
     check: ['Check.'],
     blunder: ['Thank you.'],
+    good: ['Hm. Not bad.'],
+    thinking: ['Calculating every line…'],
+    winning: ['Resistance is futile.'],
+    losing: ['This was not in my calculations.'],
     takeback: ['It won’t help.'],
     win: ['Inevitable.'],
     lose: ['…How?'],
@@ -114,10 +142,12 @@ export let BOT_BY_ID: Record<string, Bot> = Object.fromEntries(BOTS.map((b) => [
 function siteBot(raw: unknown): (Bot & { hidden: boolean }) | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  const elo = r.elo as unknown[];
-  if (typeof r.id !== 'string' || typeof r.name !== 'string' || !r.name || !Array.isArray(elo)) return null;
-  const lo = Number(elo[0]), hi = Number(elo[1]);
-  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return null;
+  if (typeof r.id !== 'string') return null;
+  // a deleted built-in: just its id
+  if (r.deleted === true) return { ...BUILTIN_BOTS[0], id: r.id, hidden: true };
+  // one Elo (an old range [lo, hi] counts as its low end)
+  const elo = Number(Array.isArray(r.elo) ? r.elo[0] : r.elo);
+  if (typeof r.name !== 'string' || !r.name || !Number.isFinite(elo)) return null;
   const lines: BotLines = {};
   const src = (r.lines && typeof r.lines === 'object' ? r.lines : {}) as Record<string, unknown>;
   for (const m of BOT_MOMENTS) {
@@ -128,7 +158,7 @@ function siteBot(raw: unknown): (Bot & { hidden: boolean }) | null {
     id: r.id,
     name: r.name.slice(0, 24),
     avatar: typeof r.avatar === 'string' && r.avatar ? r.avatar.slice(0, 8) : '🤖',
-    elo: [Math.max(100, lo), Math.min(3200, hi)],
+    elo: Math.round(Math.max(100, Math.min(3200, elo))),
     about: typeof r.about === 'string' ? r.about.slice(0, 80) : '',
     winXp: Math.max(0, Math.min(500, Number(r.winXp) || 0)),
     style: BOT_STYLES.includes(r.style as BotStyle) ? (r.style as BotStyle) : 'balanced',
@@ -139,7 +169,7 @@ function siteBot(raw: unknown): (Bot & { hidden: boolean }) | null {
 
 /**
  * The Owner's bot changes from the site: a change to a built-in replaces it
- * (hidden: left out), and new bots come after the built-ins.
+ * (hidden or deleted: left out), and new bots come after the built-ins.
  */
 export function applyBotChanges(changes: unknown): void {
   const list = (Array.isArray(changes) ? changes : []).map(siteBot).filter((b): b is Bot & { hidden: boolean } => !!b);
@@ -162,8 +192,8 @@ export function botLine(bot: Bot, moment: BotMoment): string | null {
   return list?.length ? list[Math.floor(Math.random() * list.length)] : null;
 }
 
-/** This game's Elo for a bot: anywhere in its range. */
-export const pickElo = (bot: Bot) => Math.round(bot.elo[0] + Math.random() * (bot.elo[1] - bot.elo[0]));
+/** This game's Elo for a bot. */
+export const pickElo = (bot: Bot) => bot.elo;
 
 /** Below this Stockfish can't limit itself: the bot weakens its own choices. */
 const FLOOR = 1320;
