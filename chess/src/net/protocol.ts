@@ -41,6 +41,8 @@ export interface Rank {
 /** Who sits in a seat. Name and rating are only known for signed-in players. */
 export interface PlayerInfo {
   name: string;
+  /** the site's Owner: shown with a 👑 */
+  owner?: boolean;
   /** Rating (MMR) in this game's league (rated games only). */
   rating?: number;
   /** still in placement matches */

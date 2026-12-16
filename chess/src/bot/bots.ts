@@ -6,6 +6,19 @@
 
 import type { SearchOptions } from './engine';
 
+/**
+ * How a bot likes to play, among moves that are about as good as each other:
+ * balanced takes the engine's best; aggressive checks and takes; defensive
+ * plays quiet moves; trader swaps pieces off.
+ */
+export type BotStyle = 'balanced' | 'aggressive' | 'defensive' | 'trader';
+export const BOT_STYLES: BotStyle[] = ['balanced', 'aggressive', 'defensive', 'trader'];
+
+/** When a bot says something: a line picked at random from that moment's list. */
+export type BotMoment = 'start' | 'check' | 'capture' | 'blunder' | 'takeback' | 'win' | 'lose' | 'draw';
+export const BOT_MOMENTS: BotMoment[] = ['start', 'check', 'capture', 'blunder', 'takeback', 'win', 'lose', 'draw'];
+export type BotLines = Partial<Record<BotMoment, string[]>>;
+
 export interface Bot {
   id: string;
   name: string;
@@ -15,10 +28,14 @@ export interface Bot {
   about: string;
   /** XP for beating it (on top of the XP for a finished game). */
   winXp: number;
+  /** its playing style (default balanced) */
+  style?: BotStyle;
+  /** what it says in the game, by moment */
+  lines?: BotLines;
 }
 
-// Placeholders: names and Elo ranges still to come.
-export const BOTS: Bot[] = [
+/** The built-in bots, before the Owner's changes from the site (applyBotChanges). */
+export const BUILTIN_BOTS: Bot[] = [
   { id: 'bot1', name: 'Pebble', avatar: '🐣', elo: [400, 600], about: 'Just learned how the pieces move', winXp: 40 },
   { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: [800, 1000], about: 'Knows the rules, misses a lot', winXp: 70 },
   { id: 'bot3', name: 'Rook-ie', avatar: '🦊', elo: [1200, 1400], about: 'A solid club beginner', winXp: 100 },
@@ -27,7 +44,123 @@ export const BOTS: Bot[] = [
   { id: 'bot6', name: 'Deep Spud', avatar: '👾', elo: [2500, 2800], about: 'Master strength. Good luck', winXp: 250 },
 ];
 
-export const BOT_BY_ID: Record<string, Bot> = Object.fromEntries(BOTS.map((b) => [b.id, b]));
+/** The built-in bots' lines (the Owner can change them on the site's Owner tools page). */
+const DEFAULT_LINES: Record<string, BotLines> = {
+  bot1: {
+    start: ['Hi! Is the horsey the one that jumps?', 'I just learned this game. Be nice!'],
+    capture: ['Ooh, I got one!', 'Yum!'],
+    blunder: ['Wait, can I take that?'],
+    takeback: ['Do-overs are fine by me!'],
+    win: ['I won?! Wow!'],
+    lose: ['Good game! You’re really good.'],
+    draw: ['Nobody wins? Okay!'],
+  },
+  bot2: {
+    start: ['Booting up… ready to play.', 'Beep boop. Your move, human.'],
+    check: ['Check. Beep.'],
+    capture: ['Piece acquired.'],
+    blunder: ['Error detected in your move.'],
+    takeback: ['Rewinding…'],
+    win: ['Victory computed.'],
+    lose: ['Shutting down in shame.'],
+    draw: ['Result: equal. Acceptable.'],
+  },
+  bot3: {
+    start: ['Let’s have a good game!', 'I’ve been practising my openings.'],
+    check: ['Check!'],
+    capture: ['I’ll take that, thanks.'],
+    blunder: ['Hmm, are you sure about that one?'],
+    takeback: ['Sure, take it back.'],
+    win: ['Got you this time!'],
+    lose: ['Well played. I’ll get you next time.'],
+    draw: ['A fair draw.'],
+  },
+  bot4: {
+    start: ['Watch your loose pieces.', 'Shall we?'],
+    check: ['Check. Mind your king.'],
+    capture: ['A loose piece is a lost piece.'],
+    blunder: ['I see something there…'],
+    takeback: ['Taking it back? Wise.'],
+    win: ['Tactics decide games.'],
+    lose: ['Impressive. You saw further than me.'],
+    draw: ['Balanced to the end.'],
+  },
+  bot5: {
+    start: ['Every move has a plan.', 'Let’s see what you know.'],
+    check: ['Check.'],
+    blunder: ['That was a mistake.'],
+    takeback: ['I’ll allow it.'],
+    win: ['As planned.'],
+    lose: ['You outplayed me. Well done.'],
+    draw: ['A draw. Respectable.'],
+  },
+  bot6: {
+    start: ['Good luck. You’ll need it.', 'I’ve calculated this already.'],
+    check: ['Check.'],
+    blunder: ['Thank you.'],
+    takeback: ['It won’t help.'],
+    win: ['Inevitable.'],
+    lose: ['…How?'],
+    draw: ['You held. Not bad.'],
+  },
+};
+for (const b of BUILTIN_BOTS) b.lines = DEFAULT_LINES[b.id] ?? {};
+
+/** The bots on offer: the built-ins with the Owner's changes (applyBotChanges). */
+export let BOTS: Bot[] = BUILTIN_BOTS.slice();
+export let BOT_BY_ID: Record<string, Bot> = Object.fromEntries(BOTS.map((b) => [b.id, b]));
+
+/** A bot as the site sends it (GET /api/chess?bots=1), or null if it doesn't look like one. */
+function siteBot(raw: unknown): (Bot & { hidden: boolean }) | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const elo = r.elo as unknown[];
+  if (typeof r.id !== 'string' || typeof r.name !== 'string' || !r.name || !Array.isArray(elo)) return null;
+  const lo = Number(elo[0]), hi = Number(elo[1]);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return null;
+  const lines: BotLines = {};
+  const src = (r.lines && typeof r.lines === 'object' ? r.lines : {}) as Record<string, unknown>;
+  for (const m of BOT_MOMENTS) {
+    const list = Array.isArray(src[m]) ? (src[m] as unknown[]).filter((t): t is string => typeof t === 'string' && !!t).map((t) => t.slice(0, 80)) : [];
+    if (list.length) lines[m] = list;
+  }
+  return {
+    id: r.id,
+    name: r.name.slice(0, 24),
+    avatar: typeof r.avatar === 'string' && r.avatar ? r.avatar.slice(0, 8) : '🤖',
+    elo: [Math.max(100, lo), Math.min(3200, hi)],
+    about: typeof r.about === 'string' ? r.about.slice(0, 80) : '',
+    winXp: Math.max(0, Math.min(500, Number(r.winXp) || 0)),
+    style: BOT_STYLES.includes(r.style as BotStyle) ? (r.style as BotStyle) : 'balanced',
+    lines,
+    hidden: r.hidden === true,
+  };
+}
+
+/**
+ * The Owner's bot changes from the site: a change to a built-in replaces it
+ * (hidden: left out), and new bots come after the built-ins.
+ */
+export function applyBotChanges(changes: unknown): void {
+  const list = (Array.isArray(changes) ? changes : []).map(siteBot).filter((b): b is Bot & { hidden: boolean } => !!b);
+  const byId = new Map(list.map((b) => [b.id, b]));
+  const out: Bot[] = [];
+  for (const b of BUILTIN_BOTS) {
+    const c = byId.get(b.id);
+    if (!c) out.push(b);
+    else if (!c.hidden) out.push(stripHidden(c));
+  }
+  for (const c of list) if (!BUILTIN_BOTS.some((b) => b.id === c.id) && !c.hidden) out.push(stripHidden(c));
+  BOTS = out;
+  BOT_BY_ID = Object.fromEntries(out.map((b) => [b.id, b]));
+}
+const stripHidden = ({ hidden: _hidden, ...b }: Bot & { hidden: boolean }): Bot => b;
+
+/** One of the bot's lines for this moment, or null if it has none. */
+export function botLine(bot: Bot, moment: BotMoment): string | null {
+  const list = bot.lines?.[moment];
+  return list?.length ? list[Math.floor(Math.random() * list.length)] : null;
+}
 
 /** This game's Elo for a bot: anywhere in its range. */
 export const pickElo = (bot: Bot) => Math.round(bot.elo[0] + Math.random() * (bot.elo[1] - bot.elo[0]));
@@ -38,25 +171,74 @@ const FLOOR = 1320;
 /** 0 at 1320 Elo and up, 1 at 400 and below. */
 const weakness = (elo: number) => Math.min(1, Math.max(0, (FLOOR - elo) / (FLOOR - 400)));
 
-/** How the engine should search for a bot of this Elo. */
-export function searchFor(elo: number): SearchOptions {
+/** How the engine should search for a bot of this Elo (a styled bot looks at a few candidates to choose from). */
+export function searchFor(elo: number, style: BotStyle = 'balanced'): SearchOptions {
   if (elo >= FLOOR) {
-    return { elo, skill: 20, multiPv: 1, depth: 30, movetime: elo >= 2000 ? 900 : 500 };
+    return { elo, skill: 20, multiPv: style === 'balanced' ? 1 : 4, depth: 30, movetime: elo >= 2000 ? 900 : 500 };
   }
   const w = weakness(elo);
   return { elo: null, skill: Math.round(3 * (1 - w)), multiPv: 5, depth: Math.max(1, Math.round(8 - 6 * w)), movetime: 250 };
 }
 
+/** What a candidate move does, for a bot's style: does it check, does it take, and what. */
+export interface MoveTraits {
+  check: boolean;
+  /** value of the piece taken (pawn 1 … queen 9), 0 if none */
+  takes: number;
+  /** value of the piece that moves */
+  mover: number;
+}
+
+/** How much a style likes a move (higher is better). */
+function liking(style: BotStyle, t: MoveTraits): number {
+  switch (style) {
+    case 'aggressive':
+      return (t.check ? 2 : 0) + (t.takes ? 1 + t.takes / 10 : 0);
+    case 'defensive':
+      return t.check || t.takes ? 0 : 1;
+    case 'trader':
+      // a fair swap: taking something worth about as much as the piece that takes
+      return t.takes ? 2 - Math.min(1.5, Math.abs(t.takes - t.mover) / 3) : 0;
+    default:
+      return 0;
+  }
+}
+
+/** Among the candidates close to the best (by eval), the one the style likes most. */
+function styledPick(elo: number, lines: { uci: string; score: number }[], style: BotStyle, traits: (uci: string) => MoveTraits | null): string {
+  const best = lines[0];
+  if (style === 'balanced' || Math.abs(best.score) >= 99000) return best.uci;
+  const margin = 35 + 60 * weakness(elo); // centipawns a bot will give up for its style
+  let pick = best.uci;
+  let top = -1;
+  for (const l of lines) {
+    if (best.score - l.score > margin) continue;
+    const t = traits(l.uci);
+    if (!t) continue;
+    const like = liking(style, t);
+    if (like > top) [pick, top] = [l.uci, like];
+  }
+  return pick;
+}
+
 /**
  * The move to play from the engine's candidates (best first). A strong bot
- * plays the best; a weak one sometimes takes a worse candidate, or (weakest)
- * any legal move. A mate in one is never missed by any bot above 600.
+ * plays the best (or, with a style, the near-best move it likes most); a weak
+ * one sometimes takes a worse candidate, or (weakest) any legal move. A mate
+ * in one is never missed by any bot above 600.
  */
-export function chooseMove(elo: number, lines: { uci: string; score: number }[], legal: string[]): string {
-  const best = lines[0].uci;
-  if (elo >= FLOOR || lines.length === 0) return best;
+export function chooseMove(
+  elo: number,
+  lines: { uci: string; score: number }[],
+  legal: string[],
+  style: BotStyle = 'balanced',
+  traits: (uci: string) => MoveTraits | null = () => null,
+): string {
+  if (lines.length === 0) return legal[0];
+  const best = styledPick(elo, lines, style, traits);
+  if (elo >= FLOOR) return best;
   const w = weakness(elo);
-  if (lines[0].score >= 99999 && elo > 600) return best; // mate in one
+  if (lines[0].score >= 99999 && elo > 600) return lines[0].uci; // mate in one
   const roll = Math.random();
   if (roll < 0.1 * w && legal.length > 1) return legal[Math.floor(Math.random() * legal.length)]; // a real blunder
   if (roll < 0.1 * w + 0.15 + 0.4 * w && lines.length > 1) {

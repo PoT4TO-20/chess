@@ -695,3 +695,39 @@ html[data-fx='off'] .pz-node.current, html[data-fx='off'] .pz-token { animation:
   .lb-pic { width: 28px; height: 28px; }
   .lb-speed kbd, .lb-dev kbd { display: none; }
 }
+
+/* What a bot says (main.ts botSay): a speech bubble by its name for a few seconds. */
+.player { position: relative; }
+.bot-say {
+  position: absolute;
+  left: 22px;
+  z-index: 30;
+  max-width: min(320px, calc(100% - 30px));
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: #fbf6ea;
+  color: #2a2420;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  animation: bot-say-in 0.22s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.bot-say[data-at='below'] { top: calc(100% + 6px); transform-origin: 18px 0; }
+.bot-say[data-at='above'] { bottom: calc(100% + 6px); transform-origin: 18px 100%; }
+.bot-say::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  border: 7px solid transparent;
+}
+.bot-say[data-at='below']::before { bottom: 100%; border-bottom-color: #fbf6ea; }
+.bot-say[data-at='above']::before { top: 100%; border-top-color: #fbf6ea; }
+@keyframes bot-say-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-say { animation: none; }
+}

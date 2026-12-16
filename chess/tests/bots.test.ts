@@ -1,0 +1,63 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, searchFor } from '../src/bot/bots';
+
+// three near-equal candidates (within the style margin) and one far worse
+const LINES = [
+  { uci: 'e2e4', score: 30 }, // quiet
+  { uci: 'd1h5', score: 10 }, // check
+  { uci: 'f3e5', score: 5 }, // takes a pawn with a knight
+  { uci: 'c4f7', score: -300 }, // takes, but loses material
+];
+const TRAITS: Record<string, MoveTraits> = {
+  e2e4: { check: false, takes: 0, mover: 1 },
+  d1h5: { check: true, takes: 0, mover: 9 },
+  f3e5: { check: false, takes: 1, mover: 3 },
+  c4f7: { check: false, takes: 1, mover: 3 },
+};
+const traits = (uci: string) => TRAITS[uci] ?? null;
+const legal = Object.keys(TRAITS);
+
+describe('bot styles', () => {
+  it('balanced plays the best move', () => {
+    expect(chooseMove(2000, LINES, legal, 'balanced', traits)).toBe('e2e4');
+  });
+  it('aggressive prefers the check among near-best moves', () => {
+    expect(chooseMove(2000, LINES, legal, 'aggressive', traits)).toBe('d1h5');
+  });
+  it('defensive prefers the quiet move', () => {
+    expect(chooseMove(2000, [LINES[1], LINES[0], LINES[2]], legal, 'defensive', traits)).toBe('e2e4');
+  });
+  it('trader swaps, but never for a far worse move', () => {
+    expect(chooseMove(2000, LINES, legal, 'trader', traits)).toBe('f3e5');
+    expect(chooseMove(2000, [LINES[0], LINES[3]], legal, 'trader', traits)).toBe('e2e4');
+  });
+  it('strong styled bots look at several candidates', () => {
+    expect(searchFor(2000).multiPv).toBe(1);
+    expect(searchFor(2000, 'aggressive').multiPv).toBe(4);
+  });
+});
+
+describe("the Owner's bot changes", () => {
+  afterEach(() => applyBotChanges([]));
+
+  it('edits, hides and adds bots', () => {
+    applyBotChanges([
+      { id: 'bot1', name: 'Pebbles', avatar: '🐥', elo: [300, 500], about: 'x', winXp: 30, style: 'aggressive', lines: { start: ['Hello!'] } },
+      { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: [800, 1000], about: '', winXp: 70, hidden: true },
+      { id: 'c-abc123', name: 'Spud Jr', avatar: '🥔', elo: [1000, 1100], about: 'New', winXp: 90, style: 'nonsense', lines: { win: ['Mash!'] } },
+      { id: 'broken' },
+    ]);
+    expect(BOTS.map((b) => b.id)).toEqual(['bot1', 'bot3', 'bot4', 'bot5', 'bot6', 'c-abc123']);
+    expect(BOT_BY_ID.bot1).toMatchObject({ name: 'Pebbles', style: 'aggressive' });
+    expect(botLine(BOT_BY_ID.bot1, 'start')).toBe('Hello!');
+    expect(botLine(BOT_BY_ID.bot1, 'win')).toBeNull();
+    expect(BOT_BY_ID['c-abc123'].style).toBe('balanced');
+    expect(BOT_BY_ID.bot2).toBeUndefined();
+  });
+
+  it('keeps the built-ins (with their lines) without changes', () => {
+    applyBotChanges([]);
+    expect(BOTS).toEqual(BUILTIN_BOTS);
+    expect(botLine(BOT_BY_ID.bot6, 'win')).toBe('Inevitable.');
+  });
+});

@@ -72,12 +72,14 @@ export type SweepServerMessage =
       round: number;
       score: Pair<number>;
       names: Pair<string | null>;
+      /** which seats hold the site's Owner (shown with a 👑) */
+      owners: Pair<boolean>;
       connected: Pair<boolean>;
       ratings: Pair<ShownRating | null>;
       /** each seat's skin (null: classic) */
       skins: Pair<string | null>;
     }
-  | { type: 'm-presence'; names: Pair<string | null>; connected: Pair<boolean>; ratings: Pair<ShownRating | null>; skins: Pair<string | null> }
+  | { type: 'm-presence'; names: Pair<string | null>; owners: Pair<boolean>; connected: Pair<boolean>; ratings: Pair<ShownRating | null>; skins: Pair<string | null> }
   /** still looking for a rated opponent; searching = players looking */
   | { type: 'm-queued'; searching: number }
   /** a rated match was scored: each seat's change */
@@ -230,6 +232,7 @@ export class SweepRoom {
       round: this.round,
       score: [...this.score],
       names: this.names(),
+      owners: this.owners(),
       connected: this.connected(),
       ratings: this.ratings(),
       skins: this.skins(),
@@ -264,6 +267,10 @@ export class SweepRoom {
 
   names(): Pair<string | null> {
     return [this.seats[0]?.name ?? null, this.seats[1]?.name ?? null];
+  }
+
+  owners(): Pair<boolean> {
+    return [Boolean(this.seats[0]?.who?.owner), Boolean(this.seats[1]?.who?.owner)];
   }
 
   connected(): Pair<boolean> {
@@ -454,7 +461,7 @@ export class SweepRoom {
   }
 
   private broadcastPresence(): void {
-    this.broadcast({ type: 'm-presence', names: this.names(), connected: this.connected(), ratings: this.ratings(), skins: this.skins() });
+    this.broadcast({ type: 'm-presence', names: this.names(), owners: this.owners(), connected: this.connected(), ratings: this.ratings(), skins: this.skins() });
   }
 }
 

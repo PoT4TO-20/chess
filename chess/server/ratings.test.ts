@@ -85,6 +85,16 @@ describe('tickets', () => {
     const t = signTicket(secret, { uid: 'u1', name: 'Alice' }, now + 600);
     expect(verifyTicket(t, secret, now)).toEqual({ uid: 'u1', name: 'Alice' });
   });
+  it('carries the Owner flag, and only when it is signed', () => {
+    const t = signTicket(secret, { uid: 'u1', name: 'Alice', owner: true }, now + 600);
+    expect(verifyTicket(t, secret, now)).toEqual({ uid: 'u1', name: 'Alice', owner: true });
+    // a ticket without the flag can't be given one
+    const plain = signTicket(secret, { uid: 'u2', name: 'Bob' }, now + 600);
+    const [, sig] = plain.split('.');
+    const forged = Buffer.from(JSON.stringify({ uid: 'u2', name: 'Bob', owner: true, exp: now + 600 })).toString('base64url');
+    expect(verifyTicket(`${forged}.${sig}`, secret, now)).toBeNull();
+    expect(verifyTicket(plain, secret, now)).toEqual({ uid: 'u2', name: 'Bob' });
+  });
   it('rejects expired, tampered and wrongly signed tickets', () => {
     const t = signTicket(secret, { uid: 'u1', name: 'Alice' }, now + 600);
     expect(verifyTicket(t, secret, now + 601)).toBeNull();
