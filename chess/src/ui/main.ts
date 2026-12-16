@@ -44,7 +44,7 @@ const ticketOf = (a: Account) => (a.kind === 'signed-in' ? a.ticket : undefined)
 
 /** A player's name: their account name in online games, the bot and You against a bot, otherwise White/Black. */
 const nameOf = (color: Color) =>
-  ui.bot ? (color === ui.bot.color ? `${ui.bot.bot.avatar} ${ui.bot.bot.name}` : 'You') : ui.online?.players[color]?.name ?? COLOR_NAME[color];
+  ui.bot ? (color === ui.bot.color ? ui.bot.bot.name : 'You') : ui.online?.players[color]?.name ?? COLOR_NAME[color];
 import { PIECE_SETS, outlineUrl, pieceSet, pieceUrl, setPieceSet } from './pieces';
 import { type Premove, premoveTargets, projectBoard } from './premove';
 import { applySlides, clearSlides, queueSlide, setSlidesEnabled } from './slides';
@@ -125,7 +125,7 @@ import {
 } from '../puzzles';
 import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
-import { BOTS, BOT_BY_ID, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, pickElo, searchFor, thinkDelay } from '../bot/bots';
+import { BOTS, BOT_BY_ID, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMove, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
 import { type Arrow, hasMarks, markColor, marksSvg, newMarks, squareFill, toggleMark } from './marks';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
@@ -501,6 +501,15 @@ function fillPlayer(el: HTMLElement, color: Color, turn: Color, over: boolean): 
   // the site's Owner plays online with a 👑 after their name
   const owner = !ui.bot && ui.online?.players[color]?.owner;
   el.querySelector('.player-name')!.textContent = nameOf(color) + (owner ? ' 👑' : '');
+  // the bot's picture by its name
+  const botHere = ui.bot && color === ui.bot.color ? ui.bot.bot : null;
+  let pic = el.querySelector<HTMLElement>('.player-pic');
+  if (botHere && pic?.dataset.bot !== botHere.id) {
+    pic?.remove();
+    pic = botFace(botHere, 'player-pic');
+    pic.dataset.bot = botHere.id;
+    el.querySelector('.player-name')!.before(pic);
+  } else if (!botHere) pic?.remove();
   const info = ui.online?.players[color];
   el.querySelector('.player-rating')!.textContent = ui.bot
     ? color === ui.bot.color ? `(${ui.bot.elo})` : ''
@@ -1206,7 +1215,11 @@ async function botTurn(): Promise<void> {
   const legal = safe(() => g.legalMoves(), [] as Move[]);
   const status = currentStatus();
   let uci: string | null = null;
-  try {
+  // its opening: the next move of its line, while the game follows it (from the start position)
+  const book = b.fen === START_FEN ? openingMove(b.bot, ui.records.map((r) => r.san)) : null;
+  const bookMove = book ? legal.find((m) => sanOf(g, m, legal) === book) : undefined;
+  if (bookMove) uci = moveToUci(bookMove);
+  else try {
     const lines = await engine.search(b.fen, ui.records.map((r) => moveToUci(r.move)), searchFor(b.elo, b.bot.style));
     if (lines?.length && token === botToken && ui.game === g) {
       reactToYourMove(lines, legal.length);
@@ -1228,6 +1241,39 @@ async function botTurn(): Promise<void> {
   else if (after?.kind === 'stalemate' || after?.kind === 'draw') botSay('draw', true);
   else if (after?.kind === 'playing' && after.inCheck) botSay('check');
   else if (move.captured) botSay('capture');
+}
+
+/** A legal move's SAN (tidied, as plainSan), trying it on the board and taking it back. */
+function sanOf(g: ChessGame, m: Move, legal: Move[]): string {
+  let made = false;
+  try {
+    g.makeMove(m);
+    made = true;
+    return plainSan(toSan(m, legal, g.status()));
+  } catch {
+    return '';
+  } finally {
+    if (made) safe(() => g.undo(), undefined);
+  }
+}
+
+/** A bot's picture: its image (an emoji if there is none, or it doesn't load). */
+function botFace(bot: Bot, className: string): HTMLElement {
+  const emoji = () => {
+    const span = document.createElement('span');
+    span.className = `${className} is-emoji`;
+    span.textContent = bot.avatar;
+    span.setAttribute('aria-hidden', 'true');
+    return span;
+  };
+  if (!bot.pic) return emoji();
+  const img = document.createElement('img');
+  img.className = className;
+  img.src = bot.pic;
+  img.alt = '';
+  img.decoding = 'async';
+  img.addEventListener('error', () => img.replaceWith(emoji()), { once: true });
+  return img;
 }
 
 /** For a bot's style: what each candidate move does (tries it on the board and takes it back). */
@@ -1313,11 +1359,11 @@ function resetBotCoach(): void {
   coachEl.hidden = !b;
   coachEl.classList.remove('is-talking');
   if (!b) return;
-  coachEl.querySelector('.bc-face')!.textContent = b.bot.avatar;
+  coachEl.querySelector('.bc-face')!.replaceChildren(botFace(b.bot, 'bc-pic'));
   coachEl.querySelector('.bc-name')!.textContent = b.bot.name;
   coachEl.querySelector('.bc-elo')!.textContent = String(b.elo);
   const say = coachEl.querySelector<HTMLElement>('.bc-say')!;
-  say.textContent = b.bot.about;
+  say.textContent = b.bot.about || 'Ready when you are.';
   say.classList.add('is-idle');
 }
 
@@ -1350,7 +1396,8 @@ function renderBots(): void {
       const name = document.createElement('span');
       name.className = 'menu-name';
       const left = document.createElement('span');
-      left.textContent = `${bot.avatar} ${bot.name}${beaten.has(bot.id) ? ' ✓' : ''}`;
+      left.className = 'bot-who';
+      left.append(botFace(bot, 'bot-pic'), `${bot.name}${beaten.has(bot.id) ? ' ✓' : ''}`);
       const right = document.createElement('span');
       right.className = 'bot-elo';
       right.textContent = String(bot.elo);
@@ -1362,7 +1409,7 @@ function renderBots(): void {
       name.append(left, right);
       const about = document.createElement('span');
       about.className = 'menu-about';
-      about.textContent = `${bot.about} · beat it for +${bot.winXp} XP`;
+      about.textContent = `${bot.about ? `${bot.about} · ` : ''}beat it for +${bot.winXp} XP`;
       btn.append(name, about);
       return btn;
     }),

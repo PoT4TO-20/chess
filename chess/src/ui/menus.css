@@ -696,6 +696,15 @@ html[data-fx='off'] .pz-node.current, html[data-fx='off'] .pz-token { animation:
   .lb-speed kbd, .lb-dev kbd { display: none; }
 }
 
+/* Bot pictures (main.ts botFace): drawn ones (public/bots) or uploaded on the site; else the emoji */
+.bot-who { display: inline-flex; align-items: center; gap: 10px; }
+.bot-pic { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; box-shadow: 0 0 0 2px var(--panel-edge); }
+.bot-pic.is-emoji { display: inline-grid; place-items: center; font-size: 24px; box-shadow: none; }
+.player-pic { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: none; }
+.player-pic.is-emoji { display: inline-grid; place-items: center; font-size: 17px; }
+.bc-pic { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.bc-pic.is-emoji { display: grid; place-items: center; }
+
 /* The bot you play against (main.ts botSay): its face and a speech bubble, like Potato Larper in the review. */
 .bot-coach { display: flex; gap: 10px; align-items: flex-start; }
 .bot-coach[hidden] { display: none; }
