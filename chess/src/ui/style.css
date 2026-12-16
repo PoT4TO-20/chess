@@ -682,6 +682,12 @@ kbd {
 .bot-side-btn { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--panel-edge); background: transparent; color: var(--ink); font: 600 13.5px var(--font-ui); cursor: pointer; }
 .bot-side-btn.is-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .bot-side-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Play › Bots: Classic (built in) and Owner's (added on the site) */
+.bot-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--panel-edge); }
+.bot-tabs[hidden] { display: none; }
+.bot-tab { flex: 1; padding: 8px 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: 700 14px var(--font-ui); cursor: pointer; transition: background .15s, color .15s; }
+.bot-tab.is-on { background: var(--accent); color: var(--accent-ink); }
+.bot-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bot-credit { margin: 2px 0 0; font-size: 12px; line-height: 1.4; text-align: center; color: var(--faint); }
 .bot-credit a { color: inherit; }
 /* Play › Puzzles */

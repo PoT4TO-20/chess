@@ -196,7 +196,11 @@
             <button type="button" class="bot-side-btn" data-action="bot-side" data-side="random">Random</button>
             <button type="button" class="bot-side-btn" data-action="bot-side" data-side="b">Black</button>
           </div>
-          <div id="bot-list" class="bot-list"></div>
+          <div class="bot-tabs" role="tablist" aria-label="Which bots" hidden>
+            <button type="button" class="bot-tab" role="tab" data-action="bot-tab" data-tab="classic">🤖 Classic</button>
+            <button type="button" class="bot-tab" role="tab" data-action="bot-tab" data-tab="owner">👑 Owner's</button>
+          </div>
+          <div id="bot-list" class="bot-list" role="tabpanel"></div>
           <p class="menu-note bot-credit">The bots are <a href="https://stockfishchess.org" target="_blank" rel="noopener">Stockfish</a> (GPLv3, <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">source</a>) running in your browser, held back to each bot's strength.</p>
           <button type="button" class="btn btn--ghost menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>

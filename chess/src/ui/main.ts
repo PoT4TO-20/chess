@@ -125,7 +125,7 @@ import {
 } from '../puzzles';
 import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
-import { BOTS, BOT_BY_ID, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMoves, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMoves, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
 import { type Arrow, hasMarks, markColor, marksSvg, newMarks, squareFill, toggleMark } from './marks';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
@@ -1160,6 +1160,9 @@ let botSide: Color | 'random' = (() => {
   const v = localStorage.getItem('chess:bot-side');
   return v === 'w' || v === 'b' ? v : 'random';
 })();
+/** Which tab of Play › Bots is open: the built-in bots, or the ones the Owner added. */
+let botTab: 'classic' | 'owner' = localStorage.getItem('chess:bot-tab') === 'owner' ? 'owner' : 'classic';
+const isBuiltin = (id: string) => BUILTIN_BOTS.some((b) => b.id === id);
 const beaten = new Set<string>(safe(() => JSON.parse(localStorage.getItem('chess:bots-beaten') || '[]') as string[], []));
 const saveBeaten = () => localStorage.setItem('chess:bots-beaten', JSON.stringify([...beaten]));
 /** Changes whenever a bot's pending move must be dropped (new game, takeback, leaving). */
@@ -1386,8 +1389,19 @@ async function loadSiteBots(): Promise<void> {
 function renderBots(): void {
   const list = document.getElementById('bot-list');
   if (!list) return;
+  const owners = BOTS.filter((b) => !isBuiltin(b.id));
+  const classic = BOTS.filter((b) => isBuiltin(b.id));
+  // No tabs until the Owner has added a bot (or when every built-in is deleted).
+  const tabbed = owners.length > 0 && classic.length > 0;
+  const tab = !tabbed ? (owners.length ? 'owner' : 'classic') : botTab;
+  const tabs = document.querySelector<HTMLElement>('.bot-tabs');
+  if (tabs) tabs.hidden = !tabbed;
+  for (const el of document.querySelectorAll<HTMLElement>('[data-action="bot-tab"]')) {
+    el.classList.toggle('is-on', el.dataset.tab === tab);
+    el.setAttribute('aria-selected', String(el.dataset.tab === tab));
+  }
   list.replaceChildren(
-    ...BOTS.map((bot, i) => {
+    ...(tab === 'owner' ? owners : classic).map((bot, i) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'menu-choice bot-choice' + (beaten.has(bot.id) ? ' is-beaten' : '');
@@ -3023,6 +3037,11 @@ document.addEventListener('click', (e) => {
     case 'bot-side':
       botSide = (actionEl!.dataset.side as Color | 'random') ?? 'random';
       localStorage.setItem('chess:bot-side', botSide);
+      renderBots();
+      break;
+    case 'bot-tab':
+      botTab = actionEl!.dataset.tab === 'owner' ? 'owner' : 'classic';
+      localStorage.setItem('chess:bot-tab', botTab);
       renderBots();
       break;
     case 'menu-bot': {
