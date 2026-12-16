@@ -2,8 +2,8 @@
 .review {
   position: fixed; inset: var(--topbar-h, 48px) 0 0 0; z-index: 46; overflow: auto;
   display: flex; flex-direction: column; gap: 12px; padding: 14px clamp(10px, 3vw, 36px) 20px;
-  color: #eef0ff;
-  background: radial-gradient(120% 90% at 50% 0%, #2a2160 0%, #120e2e 55%, #07061a 100%);
+  color: #ece6d8;
+  background: #141b18;
   /* the usual review colours (as on chess.com): teal, blue, greens, then yellow to red */
   --g-brilliant: #1baca6; --g-great: #5c8bb0; --g-best: #81b64c; --g-excellent: #96bc4b; --g-good: #97af8b;
   --g-inaccuracy: #f7c045; --g-mistake: #e58f2a; --g-miss: #ee6b55; --g-blunder: #ca3431; --g-forced: #9e9e9e;
@@ -24,14 +24,14 @@ body.reviewing { overflow: hidden; }
 .rv-boardwrap { display: flex; gap: 8px; --size: min(calc(100vh - var(--topbar-h, 48px) - 110px), 640px, 92vw); }
 .rv-evalbar {
   position: relative; width: 22px; height: var(--size); border-radius: 6px; overflow: hidden;
-  background: #2a2733; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+  background: #2a302d; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
 }
 .review.flipped .rv-evalbar { transform: scaleY(-1); }
 .review.flipped .rv-evaltext { transform: translateX(-50%) scaleY(-1); }
 .rv-evalfill { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #f4f1ea; transition: height 0.35s ease; }
 .rv-evaltext {
   position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); font: 800 9px system-ui, sans-serif;
-  color: #2a2733; writing-mode: vertical-rl; rotate: 180deg;
+  color: #2a302d; writing-mode: vertical-rl; rotate: 180deg;
 }
 .rv-evaltext.black-ahead { bottom: auto; top: 4px; color: #f4f1ea; }
 .review.flipped .rv-evaltext { bottom: auto; top: 4px; }
@@ -76,18 +76,18 @@ html[data-fx='off'] .rv-larper, html[data-fx='off'] .rv-badge { animation: none;
   background: #fbf6ea; color: #2f2416; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
 }
 .rv-bubble::before { content: ''; position: absolute; left: -9px; top: 26px; border: 9px solid transparent; border-left: 0; border-right-color: #fbf6ea; }
-.rv-bubble b { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #7a5420; letter-spacing: 0.03em; }
+.rv-bubble b { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #5b5346; letter-spacing: 0.03em; }
 .rv-grade:not(:empty) { padding: 2px 9px; border-radius: 999px; color: #fff; background: var(--c, #888); font-size: 12px; }
 .rv-say { margin: 6px 0 0; font-size: 14.5px; line-height: 1.42; }
 
-.rv-progress { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #c9c3ff; }
+.rv-progress { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #c8cfc9; }
 .rv-progress[hidden] { display: none; }
 .rv-bar { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
-.rv-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #b9813f, #e8b673); transition: width 0.3s; }
+.rv-bar i { display: block; height: 100%; width: 0; background: #efe6d2; transition: width 0.3s; }
 
 .rv-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .rv-card { display: flex; flex-direction: column; align-items: center; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
-.rv-card.w .rv-pct { color: #fff; } .rv-card.b .rv-pct { color: #c9bdff; }
+.rv-card.w .rv-pct { color: #fff; } .rv-card.b .rv-pct { color: #d9d0bd; }
 .rv-name { font-size: 13px; font-weight: 700; opacity: 0.85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rv-pct { font-size: 26px; font-weight: 900; line-height: 1.1; }
 .rv-pct small { font-size: 14px; }
@@ -101,10 +101,10 @@ html[data-fx='off'] .rv-larper, html[data-fx='off'] .rv-badge { animation: none;
 }
 
 .rv-graph { width: 100%; height: 70px; flex: none; border-radius: 8px; cursor: pointer; }
-.rv-g-black { fill: #2b2640; }
+.rv-g-black { fill: #2a302d; }
 .rv-g-white { fill: #ece7dc; }
-.rv-g-mid { stroke: rgba(150, 140, 200, 0.5); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.rv-g-at { stroke: #e8b673; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.rv-g-mid { stroke: rgba(200, 200, 190, 0.4); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.rv-g-at { stroke: #efe6d2; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .rv-graph circle { fill: var(--c); stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; }
 
 .rv-moves { flex: 1; min-height: 90px; overflow: auto; padding: 4px; border-radius: 10px; background: rgba(0, 0, 0, 0.22); }
@@ -112,7 +112,7 @@ html[data-fx='off'] .rv-larper, html[data-fx='off'] .rv-badge { animation: none;
 .rv-num { font-size: 12px; opacity: 0.5; text-align: right; padding-right: 6px; }
 .rv-mv { display: flex; align-items: center; border: 0; background: none; padding: 3px 6px; border-radius: 6px; text-align: left; font-weight: 600; font-size: 14px; }
 .rv-mv:hover { background: rgba(255, 255, 255, 0.08); }
-.rv-mv.on { background: rgba(232, 182, 115, 0.25); box-shadow: inset 0 0 0 1px rgba(232, 182, 115, 0.6); }
+.rv-mv.on { background: rgba(239, 230, 210, 0.16); box-shadow: inset 0 0 0 1px rgba(239, 230, 210, 0.55); }
 .rv-nav { display: flex; gap: 6px; flex-wrap: wrap; }
 .rv-nav button:last-child { margin-left: auto; }
 

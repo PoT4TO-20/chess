@@ -67,4 +67,4 @@ export function shake(): void {
 }
 
 export const PIECE_COLORS = { w: ['#fbf8f1', '#e7dcc4', '#ffffff'], b: ['#3a3631', '#22201d', '#5a544c'] } as const;
-export const GOLD = ['#d9a441', '#f0c86a', '#fff0c2'];
+export const GOLD = ['#efe6d2', '#f7f1e3', '#d9d0bd'];
