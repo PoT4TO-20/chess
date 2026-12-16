@@ -107,6 +107,15 @@
           <span class="status-text"></span>
         </div>
 
+        <!-- The bot you play against, talking (ui/main.ts botSay) -->
+        <div id="bot-coach" class="bot-coach" hidden>
+          <div class="bc-face" aria-hidden="true"></div>
+          <div class="bc-bubble" role="status" aria-live="polite">
+            <b><span class="bc-name"></span> <span class="bc-elo"></span></b>
+            <p class="bc-say"></p>
+          </div>
+        </div>
+
         <div class="controls">
           <button type="button" class="btn" data-action="undo" title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" class="btn" data-action="flip" title="Flip board (F)">Flip</button>
