@@ -72,6 +72,15 @@ html, body { height: auto; min-height: 100%; }
   min-height: calc(100vh - var(--topbar-h));
   --board-size: max(200px, min(calc(100vh - var(--topbar-h) - 112px), calc(100vw - var(--panel-w) - 52px), 720px));
 }
+/* Phones (narrow or portrait): the board goes from side to side, the player bars stay
+   above and below it, and everything else (the panel) comes under it. */
+@media (max-width: 499px), (max-aspect-ratio: 1/1) {
+  .layout { --board-size: min(calc(100vw - 8px), 640px); padding: 6px 4px 18px; gap: 14px; justify-content: flex-start; }
+  .board-column { gap: 6px; }
+  .player { padding-inline: 6px; }
+  .panel { width: min(calc(100vw - 20px), 640px); }
+  html { overflow-x: hidden; scrollbar-width: none; }
+}
 .controls { grid-template-columns: 1fr 1fr; }
 
 @media (max-width: 640px) {
@@ -79,6 +88,13 @@ html, body { height: auto; min-height: 100%; }
   .tb-king { font-size: 22px; }
   .tb-tab { padding: 0 9px; font-size: 13.5px; }
   .topbar { gap: 6px; padding: 0 8px; }
+}
+/* phones: all seven tabs fit across */
+@media (max-width: 480px) {
+  .topbar { gap: 2px; padding: 0 4px; }
+  .tb-king { font-size: 19px; }
+  .tb-tab { padding: 0 4px; font-size: 12px; letter-spacing: -0.01em; }
+  .topbar .tb-sound { width: 30px; height: 30px; }
 }
 
 /* ── The menus: the whole window under the bar ── */
