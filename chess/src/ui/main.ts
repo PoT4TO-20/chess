@@ -125,7 +125,7 @@ import {
 } from '../puzzles';
 import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
-import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMoves, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, nextRandomLine, openingMoves, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
 import { type Arrow, hasMarks, markColor, marksSvg, newMarks, squareFill, toggleMark } from './marks';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
@@ -1187,6 +1187,8 @@ function startBot(bot: Bot, choice: Color | 'random'): void {
   botEval = null;
   botMood = 'even';
   lastSaid = -Infinity;
+  saidRandom.clear();
+  movesToRandom = randomGap();
   resetBotCoach();
   botSay('start', true);
   void botTurn();
@@ -1248,6 +1250,12 @@ async function botTurn(): Promise<void> {
   else if (after?.kind === 'stalemate' || after?.kind === 'draw') botSay('draw', true);
   else if (after?.kind === 'playing' && after.inCheck) botSay('check');
   else if (move.captured) botSay('capture');
+  // now and then, one of its random messages (when nothing else was said on this move)
+  if (after?.kind === 'playing' && --movesToRandom <= 0 && performance.now() - lastSaid >= SAY_GAP) {
+    const text = nextRandomLine(b.bot, saidRandom);
+    if (text) sayText(text);
+    movesToRandom = randomGap();
+  }
 }
 
 /** A legal move's SAN (tidied, as plainSan), trying it on the board and taking it back. */
@@ -1318,6 +1326,10 @@ let botEval: number | null = null;
 let botMood: 'even' | 'winning' | 'losing' = 'even';
 let lastSaid = -Infinity;
 const SAY_GAP = 6000;
+/** Random messages: which it has said this game, and how many of its moves until the next (4–6). */
+const saidRandom = new Set<string>();
+const randomGap = () => 4 + Math.floor(Math.random() * 3);
+let movesToRandom = randomGap();
 const coachEl = document.getElementById('bot-coach');
 
 /** After its search, before its move: what the bot thinks of your last move and the game. */
@@ -1348,8 +1360,13 @@ function botSay(moment: BotMoment, always = false): void {
   const now = performance.now();
   if (!always && now - lastSaid < SAY_GAP) return;
   const text = botLine(b.bot, moment);
-  if (!text) return;
-  lastSaid = now;
+  if (text) sayText(text);
+}
+
+/** Shows a line in the bot's coach card. */
+function sayText(text: string): void {
+  if (!coachEl) return;
+  lastSaid = performance.now();
   const say = coachEl.querySelector<HTMLElement>('.bc-say')!;
   say.textContent = text;
   say.classList.remove('is-idle');
