@@ -1369,6 +1369,7 @@ function sayText(text: string): void {
   lastSaid = performance.now();
   const say = coachEl.querySelector<HTMLElement>('.bc-say')!;
   say.textContent = text;
+  say.scrollTop = 0;
   say.classList.remove('is-idle');
   // the face hops, the bubble pops (restart the animation)
   coachEl.classList.remove('is-talking');
