@@ -81,6 +81,15 @@ html, body { height: auto; min-height: 100%; }
   .panel { width: min(calc(100vw - 20px), 640px); }
   html { overflow-x: hidden; scrollbar-width: none; }
 }
+/* Phones on their side: the board keeps its upright size (the phone's short side, from
+   index.html's --phone-short) instead of shrinking to the short window; the panel stays
+   beside it and the page scrolls. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  .layout { --board-size: min(calc(var(--phone-short, 100vh) - 8px), calc(100vw - var(--panel-w) - 36px), 640px); align-items: flex-start; padding: 6px 4px 18px; gap: 14px; }
+  .board-column { gap: 6px; }
+  .panel { padding-top: 0; max-height: none; overflow: visible; }
+  html { scrollbar-width: none; }
+}
 .controls { grid-template-columns: 1fr 1fr; }
 
 @media (max-width: 640px) {

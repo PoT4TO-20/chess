@@ -1,6 +1,10 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <script>
+      // The phone's short side (its width held upright): a phone on its side keeps that board size (menus.css)
+      document.documentElement.style.setProperty('--phone-short', Math.min(screen.width, screen.height) + 'px');
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
