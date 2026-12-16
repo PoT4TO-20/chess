@@ -1319,6 +1319,7 @@ function endPuzzle(): void {
   if (!ui.puzzle) return;
   ui.puzzle = null;
   clearTimeout(puzzleTimer);
+  renderTaskPop();
   coach.hideBar();
   coach.close();
 }
@@ -1540,8 +1541,58 @@ function completedHtml(): string {
 const shownThemes = (p: Puzzle) =>
   p.themes.filter((t) => !['short', 'long', 'veryLong', 'oneMove', 'middlegame', 'opening', 'mate'].includes(t)).map(themeName);
 
+// ── Phones: the puzzle's task, over the board ───────────────────────────────
+// On a phone the puzzle bar is under the board, out of sight. A new puzzle opens a
+// card over the board with its task; ✕ turns it into a chip in the bottom-left
+// corner, and tapping the chip opens it again.
+
+const PHONE_LAYOUT = window.matchMedia('(max-width: 499px), (max-aspect-ratio: 1/1), (pointer: coarse)');
+let taskRun: PuzzleRun | null = null; // the puzzle the card was opened for
+let taskOpen = false;
+const taskEl = document.createElement('div');
+taskEl.className = 'task-pop';
+taskEl.hidden = true;
+document.body.append(taskEl);
+
+function renderTaskPop(): void {
+  const run = ui.puzzle;
+  const live = !!run && !run.shown && (run.state === 'starting' || run.state === 'playing') && PHONE_LAYOUT.matches && document.getElementById('menu')?.hidden !== false;
+  if (!live || !run) {
+    taskEl.hidden = true;
+    if (!run) taskRun = null;
+    return;
+  }
+  if (taskRun !== run) {
+    taskRun = run; // a new puzzle (or a retry): the card opens
+    taskOpen = true;
+  }
+  const side = COLOR_NAME[run.solver];
+  const goal = puzzleGoal(run.p);
+  const title = run.daily ? `🗓️ Daily · ${LEVELS[run.daily.level].label}` : run.node !== null ? `🧩 Puzzle ${num(run.node + 1)}` : '🧩 Puzzle';
+  taskEl.hidden = false;
+  taskEl.classList.toggle('open', taskOpen);
+  taskEl.innerHTML = taskOpen
+    ? `<div class="task-card" role="dialog" aria-label="The task">` +
+      `<button type="button" class="task-x" data-task="close" aria-label="Close">✕</button>` +
+      `<p class="task-title">${title} · ${run.p.rating}</p>` +
+      `<p class="task-goal">${escapeHtml(goal)}</p>` +
+      `<p class="task-side"><i class="task-dot ${run.solver}"></i>${side} to play</p>` +
+      (run.state === 'starting' ? `<p class="task-note">Watch their move first, then find yours.</p>` : '') +
+      `</div>`
+    : `<button type="button" class="task-chip" data-task="open" aria-label="Show the task">🧩 ${escapeHtml(goal)} · <i class="task-dot ${run.solver}"></i>${side}</button>`;
+}
+
+taskEl.addEventListener('click', (e) => {
+  const button = (e.target as HTMLElement).closest<HTMLElement>('[data-task]');
+  if (!button) return;
+  taskOpen = button.dataset.task === 'open';
+  renderTaskPop();
+});
+PHONE_LAYOUT.addEventListener('change', renderTaskPop);
+
 function renderPuzzleBar(): void {
   const run = ui.puzzle;
+  renderTaskPop();
   if (!run) return;
   const over = run.state === 'solved' || run.state === 'failed';
   const side = COLOR_NAME[run.solver];
@@ -1803,6 +1854,7 @@ new MutationObserver(() => {
 
 // The menus open and close: the backdrop, the buttons, the screens that fill themselves in.
 onScreenOpen((to, from) => {
+  renderTaskPop();
   closeReview();
   const el = document.querySelector<HTMLElement>(`#menu [data-screen="${to}"]`);
   if (to === 'skins') renderSkins();
@@ -1819,6 +1871,7 @@ onScreenOpen((to, from) => {
   renderBackCard();
 });
 onMenuClose(() => {
+  renderTaskPop();
   stopMenuFall();
   stopMenuFall = () => {};
   renderBackCard();
