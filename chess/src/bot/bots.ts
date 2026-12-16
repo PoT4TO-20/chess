@@ -218,6 +218,8 @@ export const pickElo = (bot: Bot) => bot.elo;
 
 /** Below this Stockfish can't limit itself: the bot weakens its own choices. */
 const FLOOR = 1320;
+/** Stockfish's UCI_Elo stops here; a higher setting would be ignored, so play at this. */
+export const CEILING = 3190;
 
 /** 0 at 1320 Elo and up, 1 at 400 and below. */
 const weakness = (elo: number) => Math.min(1, Math.max(0, (FLOOR - elo) / (FLOOR - 400)));
@@ -225,7 +227,7 @@ const weakness = (elo: number) => Math.min(1, Math.max(0, (FLOOR - elo) / (FLOOR
 /** How the engine should search for a bot of this Elo (a styled bot looks at a few candidates to choose from). */
 export function searchFor(elo: number, style: BotStyle = 'balanced'): SearchOptions {
   if (elo >= FLOOR) {
-    return { elo, skill: 20, multiPv: style === 'balanced' ? 1 : 4, depth: 30, movetime: elo >= 2000 ? 900 : 500 };
+    return { elo: Math.min(elo, CEILING), skill: 20, multiPv: style === 'balanced' ? 1 : 4, depth: 30, movetime: elo >= 2000 ? 900 : 500 };
   }
   const w = weakness(elo);
   return { elo: null, skill: Math.round(3 * (1 - w)), multiPv: 5, depth: Math.max(1, Math.round(8 - 6 * w)), movetime: 250 };

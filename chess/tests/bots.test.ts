@@ -34,6 +34,10 @@ describe('bot styles', () => {
   it('strong styled bots look at several candidates', () => {
     expect(searchFor(2000).multiPv).toBe(1);
     expect(searchFor(2000, 'aggressive').multiPv).toBe(4);
+    // Above Stockfish's limit it plays at the limit, not at its default.
+    expect(searchFor(3200).elo).toBe(3190);
+    expect(searchFor(3190).elo).toBe(3190);
+    expect(searchFor(2500).elo).toBe(2500);
   });
 });
 
