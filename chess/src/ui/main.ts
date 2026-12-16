@@ -1219,8 +1219,11 @@ async function botTurn(): Promise<void> {
   const status = currentStatus();
   let uci: string | null = null;
   // its opening book: one of the moves its lines allow here, while the game fits one (from the start position)
-  const book = b.fen === START_FEN ? openingMoves(b.bot, ui.records.map((r) => r.san)) : [];
-  const bookMoves = book.length ? legal.filter((m) => book.includes(sanOf(g, m, legal))) : [];
+  // its own moves so far (White moves first from the start position), then what its book says next
+  const legalSan = b.fen === START_FEN && b.bot.opening?.length ? legal.map((m) => sanOf(g, m, legal)) : [];
+  const mine = ui.records.filter((_, i) => (i % 2 === 0 ? 'w' : 'b') === b.color).map((r) => r.san);
+  const book = legalSan.length ? openingMoves(b.bot, mine, (san) => legalSan.includes(san), b.color) : [];
+  const bookMoves = book.length ? legal.filter((_, i) => book.includes(legalSan[i])) : [];
   const bookMove = bookMoves[Math.floor(Math.random() * bookMoves.length)];
   if (bookMove) uci = moveToUci(bookMove);
   else try {

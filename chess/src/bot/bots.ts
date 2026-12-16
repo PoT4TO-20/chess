@@ -30,9 +30,10 @@ export interface Bot {
   /** Its picture: a URL (built-ins: drawn ones in public/bots; the Owner can upload others). */
   pic?: string;
   /**
-   * Its opening book: lines of moves in SAN, both sides', from the start (e.g.
-   * ['e4', 'e5', 'Nf3']). A move can list choices with a slash ('Bc4/Bb5'). It
-   * plays on from every line the game so far fits, picking among their next moves.
+   * Its opening book: lines of its own moves in SAN, in order, the same as White
+   * or Black (e.g. ['d4', 'Bf4', 'e3', 'Nf3']). A move can list choices with a
+   * slash ('Bc4/Bb5'). Whatever you play, it plays its line's next move, skipping
+   * any it can't play yet; see openingMoves.
    */
   opening?: string[][];
   /** its strength */
@@ -319,17 +320,41 @@ export const plainSan = (san: string) => san.replace(/[+#!?]/g, '').replace(/0/g
 /** The choices one opening move allows ('Bc4/Bb5' → Bc4, Bb5), tidied. */
 const choices = (token: string) => token.split('/').map(plainSan).filter(Boolean);
 
+/** A move seen from the other side: ranks flipped (Nf3 → Nf6, exd4 → exd5). */
+export const mirrorMove = (token: string) => token.replace(/[1-8]/g, (d) => String(9 - Number(d)));
+
+/** Which side a line is written for, from its first move: to rank 5–8 is Black's (d5, Nf6), else White's. */
+export function lineSide(line: string[]): 'w' | 'b' {
+  const first = choices(line[0] ?? '')[0] ?? '';
+  const rank = first.match(/[a-h]([1-8])(?:=[QRBN])?$/)?.[1];
+  return rank && Number(rank) >= 5 ? 'b' : 'w';
+}
+
 /**
- * The bot's possible next opening moves (SAN, tidied): from every line of its
- * opening book that the game so far (SAN, both sides) fits and that goes on.
- * Empty once you've left them all (or they've ended).
+ * The bot's next opening moves (SAN, tidied), whatever you've played, on
+ * side ('w' or 'b'); a line written for the other side is played mirrored. mine: its own moves so far; canPlay: whether a move
+ * is legal now. Each line is followed in order: its next move that can be
+ * played now (moves that can't yet are skipped, and stay skipped). A line drops
+ * out once the bot has played something not on it; all lines over: [].
  */
-export function openingMoves(bot: Bot, played: string[]): string[] {
+export function openingMoves(bot: Bot, mine: string[], canPlay: (san: string) => boolean = () => true, side: 'w' | 'b' = 'w'): string[] {
   const out = new Set<string>();
-  const game = played.map(plainSan);
-  for (const line of bot.opening ?? []) {
-    if (line.length <= game.length) continue;
-    if (game.every((san, i) => choices(line[i]).includes(san))) for (const m of choices(line[game.length])) out.add(m);
+  const played = mine.map(plainSan);
+  for (const written of bot.opening ?? []) {
+    // written for the other side: play its mirror image (d4 Bf4 Nf3 as Black: d5 Bf5 Nf6)
+    const line = lineSide(written) === side ? written : written.map(mirrorMove);
+    let at = 0; // the first move of the line not yet used
+    let fits = true;
+    for (const san of played) {
+      const j = line.findIndex((token, k) => k >= at && choices(token).includes(san));
+      if (j < 0) { fits = false; break; }
+      at = j + 1;
+    }
+    if (!fits) continue;
+    for (const token of line.slice(at)) {
+      const now = choices(token).filter(canPlay);
+      if (now.length) { for (const m of now) out.add(m); break; }
+    }
   }
   return [...out];
 }
