@@ -125,7 +125,7 @@ import {
 } from '../puzzles';
 import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
-import { BOTS, BOT_BY_ID, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMove, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
+import { BOTS, BOT_BY_ID, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMoves, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
 import { type Arrow, hasMarks, markColor, marksSvg, newMarks, squareFill, toggleMark } from './marks';
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
@@ -1215,9 +1215,10 @@ async function botTurn(): Promise<void> {
   const legal = safe(() => g.legalMoves(), [] as Move[]);
   const status = currentStatus();
   let uci: string | null = null;
-  // its opening: the next move of its line, while the game follows it (from the start position)
-  const book = b.fen === START_FEN ? openingMove(b.bot, ui.records.map((r) => r.san)) : null;
-  const bookMove = book ? legal.find((m) => sanOf(g, m, legal) === book) : undefined;
+  // its opening book: one of the moves its lines allow here, while the game fits one (from the start position)
+  const book = b.fen === START_FEN ? openingMoves(b.bot, ui.records.map((r) => r.san)) : [];
+  const bookMoves = book.length ? legal.filter((m) => book.includes(sanOf(g, m, legal))) : [];
+  const bookMove = bookMoves[Math.floor(Math.random() * bookMoves.length)];
   if (bookMove) uci = moveToUci(bookMove);
   else try {
     const lines = await engine.search(b.fen, ui.records.map((r) => moveToUci(r.move)), searchFor(b.elo, b.bot.style));

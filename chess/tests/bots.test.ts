@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMove, pickElo, plainSan, searchFor } from '../src/bot/bots';
+import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type MoveTraits, applyBotChanges, botLine, chooseMove, openingMoves, pickElo, plainSan, searchFor } from '../src/bot/bots';
 
 // three near-equal candidates (within the style margin) and one far worse
 const LINES = [
@@ -76,14 +76,34 @@ describe('openings and pictures', () => {
   afterEach(() => applyBotChanges([]));
 
   it('plays its line while you follow it', () => {
-    const bot = { ...BUILTIN_BOTS[0], opening: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'] };
-    expect(openingMove(bot, [])).toBe('e4');
-    expect(openingMove(bot, ['e4', 'e5'])).toBe('Nf3');
-    expect(openingMove(bot, ['e4', 'e5', 'Nf3', 'Nc6+'])).toBe('Bc4'); // check marks don't matter
-    expect(openingMove(bot, ['e4', 'c5'])).toBeNull(); // you left the line
-    expect(openingMove(bot, ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'])).toBeNull(); // the line is over
-    expect(openingMove(BUILTIN_BOTS[0], [])).toBeNull(); // no line
+    const bot = { ...BUILTIN_BOTS[0], opening: [['e4', 'e5', 'Nf3', 'Nc6', 'Bc4']] };
+    expect(openingMoves(bot, [])).toEqual(['e4']);
+    expect(openingMoves(bot, ['e4', 'e5'])).toEqual(['Nf3']);
+    expect(openingMoves(bot, ['e4', 'e5', 'Nf3', 'Nc6+'])).toEqual(['Bc4']); // check marks don't matter
+    expect(openingMoves(bot, ['e4', 'c5'])).toEqual([]); // you left the line
+    expect(openingMoves(bot, ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'])).toEqual([]); // the line is over
+    expect(openingMoves(BUILTIN_BOTS[0], [])).toEqual([]); // no book
     expect(plainSan('0-0+')).toBe('O-O');
+  });
+
+  it('answers your move by its book, and picks among choices', () => {
+    const bot = {
+      ...BUILTIN_BOTS[0],
+      opening: [
+        ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4/Bb5'],
+        ['e4', 'c5', 'Nf3', 'd6/Nc6', 'd4'],
+        ['e4', 'e6/c6', 'd4'],
+      ],
+    };
+    expect(openingMoves(bot, ['e4', 'e5', 'Nf3', 'Nc6']).sort()).toEqual(['Bb5', 'Bc4']);
+    expect(openingMoves(bot, ['e4', 'c5'])).toEqual(['Nf3']);
+    expect(openingMoves(bot, ['e4', 'c5', 'Nf3', 'Nc6'])).toEqual(['d4']); // either of your choices keeps it going
+    expect(openingMoves(bot, ['e4', 'c6'])).toEqual(['d4']);
+    expect(openingMoves(bot, ['e4', 'd5'])).toEqual([]); // no line for that: it thinks for itself
+    // playing Black, from the first move
+    const black = { ...BUILTIN_BOTS[0], opening: [['e4', 'c5'], ['d4', 'Nf6'], ['c4/Nf3', 'e5/Nf6']] };
+    expect(openingMoves(black, ['d4'])).toEqual(['Nf6']);
+    expect(openingMoves(black, ['Nf3']).sort()).toEqual(['Nf6', 'e5']);
   });
 
   it('built-ins keep their drawn pictures unless one was uploaded', () => {
@@ -92,10 +112,12 @@ describe('openings and pictures', () => {
       { id: 'bot1', name: 'Pebble', avatar: '🐣', elo: 400, winXp: 40 },
       { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: 800, winXp: 70, pic: 'abc123' },
       { id: 'c-abc123', name: 'Spud', avatar: '🥔', elo: 900, winXp: 9, opening: ['d4', 'd5', '<b>'] },
+      { id: 'c-def456', name: 'Book', avatar: '📖', elo: 900, winXp: 9, opening: [['e4', 'e5'], ['d4', 'd5/Nf6']] },
     ]);
     expect(BOT_BY_ID.bot1.pic).toBe('bots/bot1.svg');
     expect(BOT_BY_ID.bot2.pic).toBe('/api/chess?botpic=bot2&v=abc123');
     expect(BOT_BY_ID['c-abc123'].pic).toBeUndefined();
-    expect(BOT_BY_ID['c-abc123'].opening).toEqual(['d4', 'd5']);
+    expect(BOT_BY_ID['c-abc123'].opening).toEqual([['d4', 'd5']]); // an old one-line opening
+    expect(BOT_BY_ID['c-def456'].opening).toEqual([['e4', 'e5'], ['d4', 'd5/Nf6']]);
   });
 });

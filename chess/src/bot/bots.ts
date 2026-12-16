@@ -29,8 +29,12 @@ export interface Bot {
   avatar: string;
   /** Its picture: a URL (built-ins: drawn ones in public/bots; the Owner can upload others). */
   pic?: string;
-  /** Moves it always opens with, in SAN, both sides' (e.g. e4 e5 Nf3): played while you follow them. */
-  opening?: string[];
+  /**
+   * Its opening book: lines of moves in SAN, both sides', from the start (e.g.
+   * ['e4', 'e5', 'Nf3']). A move can list choices with a slash ('Bc4/Bb5'). It
+   * plays on from every line the game so far fits, picking among their next moves.
+   */
+  opening?: string[][];
   /** its strength */
   elo: number;
   about: string;
@@ -161,7 +165,13 @@ function siteBot(raw: unknown): (Bot & { hidden: boolean }) | null {
     const list = Array.isArray(src[m]) ? (src[m] as unknown[]).filter((t): t is string => typeof t === 'string' && !!t).map((t) => t.slice(0, 80)) : [];
     if (list.length) lines[m] = list;
   }
-  const opening = Array.isArray(r.opening) ? r.opening.filter((t): t is string => typeof t === 'string' && /^[A-Za-z0-9+#=\-]{2,8}$/.test(t)).slice(0, 40) : [];
+  // its opening book: a list of lines (an older one-line opening is a list of moves)
+  const rawLines = Array.isArray(r.opening) ? (r.opening.every((t) => typeof t === 'string') ? [r.opening] : r.opening) : [];
+  const opening = (rawLines as unknown[])
+    .filter(Array.isArray)
+    .slice(0, 30)
+    .map((line) => (line as unknown[]).filter((t): t is string => typeof t === 'string' && /^[A-Za-z0-9+#=/\-]{2,40}$/.test(t)).slice(0, 40))
+    .filter((line) => line.length);
   return {
     id: r.id,
     name: r.name.slice(0, 24),
@@ -304,13 +314,20 @@ export function thinkDelay(legalCount: number, inCheck: boolean): number {
 /** Tidy SAN for comparing: no check marks or annotations, castling with letter O. */
 export const plainSan = (san: string) => san.replace(/[+#!?]/g, '').replace(/0/g, 'O');
 
+/** The choices one opening move allows ('Bc4/Bb5' → Bc4, Bb5), tidied. */
+const choices = (token: string) => token.split('/').map(plainSan).filter(Boolean);
+
 /**
- * The bot's next opening move, if the game so far (SAN, both sides) follows its
- * opening line and the line goes on; null once you leave it (or it ends).
+ * The bot's possible next opening moves (SAN, tidied): from every line of its
+ * opening book that the game so far (SAN, both sides) fits and that goes on.
+ * Empty once you've left them all (or they've ended).
  */
-export function openingMove(bot: Bot, played: string[]): string | null {
-  const line = bot.opening;
-  if (!line?.length || played.length >= line.length) return null;
-  for (let i = 0; i < played.length; i++) if (plainSan(played[i]) !== plainSan(line[i])) return null;
-  return plainSan(line[played.length]);
+export function openingMoves(bot: Bot, played: string[]): string[] {
+  const out = new Set<string>();
+  const game = played.map(plainSan);
+  for (const line of bot.opening ?? []) {
+    if (line.length <= game.length) continue;
+    if (game.every((san, i) => choices(line[i]).includes(san))) for (const m of choices(line[game.length])) out.add(m);
+  }
+  return [...out];
 }
