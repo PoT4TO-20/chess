@@ -277,7 +277,17 @@
         <section class="menu-screen menu-panel review-screen" data-screen="review">
           <p class="menu-crumbs">Chess › Review</p>
           <h2 class="menu-title">Review a game</h2>
-          <p class="menu-sub">Your last finished games, kept in this browser. Pick one for Potato Larper to look over.</p>
+          <div class="paste">
+            <textarea id="paste-text" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Paste your game here" aria-describedby="paste-note" placeholder="Paste your game here: the PGN from chess.com or Lichess, or just the moves (1. e4 e5 2. Nf3 …)"></textarea>
+            <div class="paste-row">
+              <span class="paste-side" role="group" aria-label="The side you played">I played
+                <button type="button" data-action="paste-side" data-side="w">White</button><button type="button" data-action="paste-side" data-side="b">Black</button>
+              </span>
+              <button type="button" class="btn" data-action="paste-review">Review</button>
+            </div>
+            <p id="paste-note" class="paste-note" role="status"></p>
+          </div>
+          <p class="menu-sub">Or pick one of your last games, kept in this browser.</p>
           <div id="game-list" class="game-list"></div>
           <button type="button" class="menu-back" data-action="menu-back">Back <kbd>Esc</kbd></button>
         </section>

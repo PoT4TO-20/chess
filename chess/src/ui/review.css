@@ -11,6 +11,8 @@
 .review[hidden] { display: none; }
 body.reviewing { overflow: hidden; }
 .rv-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rv-copy { margin-left: auto; }
+.rv-pgn { width: 100%; box-sizing: border-box; flex: none; padding: 10px; border: 0; border-radius: 10px; font: 13px/1.4 ui-monospace, monospace; color: inherit; background: rgba(0, 0, 0, 0.35); }
 .rv-top h2 { margin: 0; font-size: clamp(18px, 2.4vw, 26px); letter-spacing: 0.04em; }
 .review button { font: inherit; color: inherit; cursor: pointer; }
 .rv-close, .rv-nav button {

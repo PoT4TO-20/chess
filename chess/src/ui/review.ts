@@ -12,6 +12,7 @@ import {
   GRADE_INFO, GRADE_ORDER, MATE, comment, gradeMove, mateIn, sideAccuracy, summary, winChance,
   type Grade, type GradedMove, type PositionEval,
 } from '../review';
+import { firstMove, toPgn, type Score } from '../pgn';
 import type { Color, GameStatus, Move, Piece, Square } from '../types';
 import { arrowPoints } from './marks';
 import { toSan } from './notation';
@@ -26,6 +27,8 @@ export interface ReviewInput {
   flipped: boolean;
   /** "White wins by checkmate" and the like. */
   result: string;
+  /** Who won, when the board alone doesn't say (a resignation, the clock). */
+  score?: Score;
 }
 
 interface Ply {
@@ -76,8 +79,10 @@ function build(): void {
   root.innerHTML = `
     <div class="rv-top">
       <h2>Game review</h2>
+      <button type="button" class="rv-close rv-copy" data-rv="copy" title="Copy the game as text (PGN), to paste anywhere">Copy moves</button>
       <button type="button" class="rv-close" data-rv="close">Close <kbd>Esc</kbd></button>
     </div>
+    <textarea class="rv-pgn" readonly hidden rows="6" aria-label="The game as text"></textarea>
     <div class="rv-main">
       <div class="rv-boardwrap">
         <div class="rv-evalbar"><div class="rv-evalfill"></div><span class="rv-evaltext"></span></div>
@@ -120,6 +125,7 @@ function build(): void {
 
 function act(what: string): void {
   if (what === 'close') closeReview();
+  else if (what === 'copy') void copyMoves();
   else if (what === 'first') show(0);
   else if (what === 'prev') show(at - 1);
   else if (what === 'next') show(at + 1);
@@ -130,6 +136,23 @@ function act(what: string): void {
       const i = (at + k - 1) % graded.length; // move i leads to position i + 1
       if (graded[i] && bad.includes(graded[i]!.grade)) return show(i + 1);
     }
+  }
+}
+
+async function copyMoves(): Promise<void> {
+  const text = toPgn(input!);
+  const btn = $('.rv-copy');
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = 'Copied!';
+    setTimeout(() => (btn.textContent = 'Copy moves'), 1500);
+  } catch {
+    // the browser won't let us: show it, selected, to copy by hand
+    const box = $<HTMLTextAreaElement>('.rv-pgn');
+    box.value = text;
+    box.hidden = false;
+    box.focus();
+    box.select();
   }
 }
 
@@ -162,6 +185,7 @@ export function openReview(game: ReviewInput): void {
   if (!root) build();
   const key = game.fen + '|' + game.moves.map(moveToUci).join(' ');
   root!.hidden = false;
+  $('.rv-pgn').hidden = true;
   document.body.classList.add('reviewing');
   if (key !== cacheKey) {
     cacheKey = key;
@@ -199,6 +223,14 @@ function setup(game: ReviewInput): void {
   comments = game.moves.map(() => '');
 }
 
+/** Nothing to look at: the game ended here. A game can go on after a repetition or the 50-move
+ *  mark (a pasted one, where nobody claimed the draw), so those only count at the very end. */
+function isOver(i: number): boolean {
+  const st = plies[i].status;
+  if (st.kind === 'playing') return false;
+  return i === plies.length - 1 || st.kind !== 'draw' || st.reason === 'insufficient-material';
+}
+
 /** The engine's look at every position not seen yet, in order; grades as they come. */
 async function analyse(): Promise<void> {
   const run = ++running;
@@ -207,7 +239,7 @@ async function analyse(): Promise<void> {
     if (evals[i]) continue;
     const p = plies[i];
     let ev: PositionEval;
-    if (p.status.kind !== 'playing') {
+    if (isOver(i)) {
       ev = { best: p.status.kind === 'checkmate' ? -MATE : 0, second: null, bestUci: null, bestTakes: null };
     } else {
       let lines;
@@ -391,10 +423,15 @@ function renderCoach(): void {
 function renderMoves(): void {
   const box = $('.rv-moves');
   let html = '';
-  for (let i = 0; i < sans.length; i += 2) {
-    html += `<div class="rv-row"><span class="rv-num">${i / 2 + 1}.</span>`;
+  const first = firstMove(input!.fen);
+  for (let i = first.black ? -1 : 0, n = first.number; i < sans.length; i += 2, n++) {
+    html += `<div class="rv-row"><span class="rv-num">${n}.</span>`;
     for (const k of [i, i + 1]) {
       if (k >= sans.length) break;
+      if (k < 0) {
+        html += '<span class="rv-mv">…</span>'; // the game starts with Black's move
+        continue;
+      }
       const g = graded[k];
       html += `<button type="button" class="rv-mv${at === k + 1 ? ' on' : ''}" data-ply="${k + 1}">` +
         (g ? `<b class="rv-dot g-${g.grade}">${GRADE_INFO[g.grade].symbol}</b>` : '<b class="rv-dot"></b>') +
