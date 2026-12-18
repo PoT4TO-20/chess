@@ -183,7 +183,9 @@ const historyKey = (uid: string) => `chess:history:${uid}`;
 export const parseRecord = (raw: unknown): PlayerRecord | null => {
   if (typeof raw !== 'string' || !raw) return null;
   try {
-    return { ...freshRecord(), ...(JSON.parse(raw) as Partial<PlayerRecord>) };
+    const rec = { ...freshRecord(), ...(JSON.parse(raw) as Partial<PlayerRecord>) };
+    // a rank saved under older division lines moves to where its MMR is now
+    return rec.rank ? { ...rec, rank: rankFor(rec.r, rec.rank) } : rec;
   } catch {
     return null;
   }

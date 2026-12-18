@@ -8,7 +8,7 @@
 //
 //  - The first PLACEMENTS matches of a season are placements: the rank is
 //    hidden ("Unranked") and MMR moves fast. After the last one it's revealed.
-//  - Tiers are 200 MMR wide, three divisions each (the top tier has none).
+//  - Divisions are STEP (150) MMR wide, three to a tier (the top tier has none).
 //  - Going up happens as soon as MMR crosses a line; going down only once MMR
 //    is DEMOTE_BUFFER below the line of the division you're in.
 //  - Once placed, a win gives at least WIN_FLOOR and a loss costs at most LOSS_CAP.
@@ -23,9 +23,9 @@ export const DEMOTE_BUFFER = 20;
 export const WIN_FLOOR = 8;
 export const LOSS_CAP = 25;
 
-/** The MMR where step 0 (Peel I) starts; each division is a third of a tier. */
+/** The MMR where step 0 (Peel I) starts, and how wide each division is. */
 const BASE = 300;
-const STEP = 200 / 3;
+export const STEP = 150;
 /** Steps: 3 per tier below the top, then the top tier (no divisions). */
 const TOP_STEP = (TIERS.length - 1) * 3;
 

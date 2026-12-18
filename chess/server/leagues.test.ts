@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { memoryArcadeStore, rateMatch } from './arcade-ratings';
 import { DEMOTE_BUFFER, LOSS_CAP, PLACEMENTS, WIN_FLOOR, lineOf, rankFor, rankName } from './leagues';
-import { type PlayerRecord, freshRecord, memoryStore, rateGame } from './ratings';
+import { type PlayerRecord, freshRecord, memoryStore, parseRecord, rateGame } from './ratings';
 
 const placed = (r: number, extra: Partial<PlayerRecord> = {}): PlayerRecord => ({
   ...freshRecord(),
@@ -15,23 +15,37 @@ const placed = (r: number, extra: Partial<PlayerRecord> = {}): PlayerRecord => (
 describe('ranks', () => {
   it('tiers and divisions follow the MMR lines', () => {
     expect(rankName(rankFor(100))).toBe('Peel I');
-    expect(rankName(rankFor(499))).toBe('Peel III');
-    expect(rankName(rankFor(500))).toBe('Chip I');
-    expect(rankName(rankFor(800))).toBe('Wedge II');
-    expect(rankName(rankFor(900))).toBe('Hash Brown I');
-    expect(rankName(rankFor(1699))).toBe('Golden III');
-    expect(rankName(rankFor(1700))).toBe('Legendary Spud');
-    expect(rankName(rankFor(3000))).toBe('Legendary Spud');
+    expect(rankName(rankFor(449))).toBe('Peel I');
+    expect(rankName(rankFor(450))).toBe('Peel II');
+    expect(rankName(rankFor(749))).toBe('Peel III');
+    expect(rankName(rankFor(750))).toBe('Chip I');
+    expect(rankName(rankFor(900))).toBe('Chip II');
+    expect(rankName(rankFor(1200))).toBe('Wedge I');
+    expect(rankName(rankFor(3449))).toBe('Golden III');
+    expect(rankName(rankFor(3450))).toBe('Legendary Spud');
+    // every division is 150 wide
+    for (let step = 0; step < 21; step++) expect(lineOf(step + 1) - lineOf(step)).toBe(150);
   });
 
   it('goes up at once, but down only past the demotion buffer', () => {
-    const hb1 = rankFor(905); // Hash Brown I, line 900
-    expect(rankName(rankFor(899, hb1))).toBe('Hash Brown I');
-    expect(rankName(rankFor(900 - DEMOTE_BUFFER + 1, hb1))).toBe('Hash Brown I');
-    expect(rankName(rankFor(900 - DEMOTE_BUFFER - 1, hb1))).toBe('Wedge III');
+    const w1 = rankFor(1205); // Wedge I, line 1200
+    expect(rankName(rankFor(1199, w1))).toBe('Wedge I');
+    expect(rankName(rankFor(1200 - DEMOTE_BUFFER + 1, w1))).toBe('Wedge I');
+    expect(rankName(rankFor(1200 - DEMOTE_BUFFER - 1, w1))).toBe('Chip III');
     // a big drop falls through every division it's well below
-    expect(rankName(rankFor(600, hb1))).toBe('Chip II');
+    expect(rankName(rankFor(600, w1))).toBe('Peel III');
     expect(rankName(rankFor(lineOf(7) + 1, rankFor(800)))).toBe(rankName(rankFor(lineOf(7) + 1)));
+  });
+});
+
+describe('ranks saved under older lines', () => {
+  it('move to where the MMR is now when the record is read', () => {
+    const hashBrown = { tier: 3, division: 1 }; // what 905 MMR was with 200-wide tiers
+    const read = (extra: object) => parseRecord(JSON.stringify({ ...placed(905), rank: hashBrown, ...extra }));
+    expect(rankName(read({})!.rank!)).toBe('Chip II');
+    expect(read({ rank: null })!.rank).toBeNull(); // still in placements
+    // a rank kept by the demotion buffer stays
+    expect(rankName(read({ r: 890, rank: rankFor(905) })!.rank!)).toBe('Chip II');
   });
 });
 
