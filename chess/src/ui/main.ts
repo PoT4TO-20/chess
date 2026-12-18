@@ -9,6 +9,7 @@ import './style.css';
 import './menus.css';
 import './review.css';
 import { closeReview, openReview, reviewKey } from './review';
+import { parseGame, scoreOf, type Score } from '../pgn';
 import { movesOf, savedGames, saveGame } from './history';
 import { Game } from '../game';
 import { NotImplementedError } from '../todo';
@@ -684,6 +685,13 @@ function resultLine(): string {
   return `Draw: By ${drawReasonText(st.reason)}`;
 }
 
+/** Who won the game on the board, once it's over. */
+function resultScore(): Score {
+  const r = ui.online?.result;
+  if (r) return r.reason === 'aborted' ? '*' : r.winner === 'w' ? '1-0' : r.winner === 'b' ? '0-1' : '1/2-1/2';
+  return (ui.game && scoreOf(ui.game as Game)) ?? '*';
+}
+
 /** Keep the game that just ended for the Review tab (history.ts). */
 function rememberGame(): void {
   const g = ui.game;
@@ -700,6 +708,7 @@ function rememberGame(): void {
     moves,
     names: { w: nameOf('w'), b: nameOf('b') },
     result: resultLine(),
+    score: resultScore(),
     flipped: ui.flipped,
   });
 }
@@ -713,6 +722,7 @@ function openGameReview(): void {
     names: { w: nameOf('w'), b: nameOf('b') },
     flipped: ui.flipped,
     result: resultLine(),
+    score: resultScore(),
   });
 }
 
@@ -2094,14 +2104,14 @@ setInterval(renderBackStatus, 500);
 
 // ── Review: your finished games (history.ts) ────────────────────────────────
 
-const KIND_NAME = { local: 'Pass and play', bot: 'Bot', online: 'Online' } as const;
+const KIND_NAME = { local: 'Pass and play', bot: 'Bot', online: 'Online', pasted: 'Pasted' } as const;
 
 function renderGameList(): void {
   const host = document.getElementById('game-list');
   if (!host) return;
   const games = savedGames();
   if (!games.length) {
-    host.innerHTML = '<p class="gl-empty">No finished games yet. Play one to the end (local, bot or online) and it shows up here.</p>';
+    host.innerHTML = '<p class="gl-empty">No finished games yet. Play one to the end (local, bot or online) and it shows up here, or paste one above.</p>';
     return;
   }
   host.innerHTML = games
@@ -2123,8 +2133,60 @@ function reviewSaved(i: number): void {
   const g = savedGames()[i];
   const moves = g && movesOf(g);
   if (!g || !moves) return;
-  openReview({ fen: g.fen, moves, names: g.names, flipped: g.flipped, result: g.result });
+  openReview({ fen: g.fen, moves, names: g.names, flipped: g.flipped, result: g.result, score: g.score });
 }
+
+// The paste box above the list: any game as text (pgn.ts), seen from the side you played
+const PASTE_SIDE = 'chess:paste-side';
+const pasteText = $<HTMLTextAreaElement>('#paste-text');
+let pasteSide: Color = 'w';
+try {
+  if (localStorage.getItem(PASTE_SIDE) === 'b') pasteSide = 'b';
+} catch {
+  /* White */
+}
+
+function setPasteSide(side: Color): void {
+  pasteSide = side;
+  for (const b of document.querySelectorAll<HTMLElement>('[data-action="paste-side"]')) b.setAttribute('aria-pressed', String(b.dataset.side === side));
+  try {
+    localStorage.setItem(PASTE_SIDE, side);
+  } catch {
+    /* not remembered */
+  }
+}
+setPasteSide(pasteSide);
+
+function pasteNote(text: string, bad = false): void {
+  const el = $('#paste-note');
+  el.textContent = text;
+  el.classList.toggle('bad', bad);
+  pasteText.setAttribute('aria-invalid', String(bad));
+}
+
+function reviewPasted(): void {
+  const g = parseGame(pasteText.value);
+  if (!g.ok) {
+    pasteNote(g.error, true);
+    pasteText.focus();
+    return;
+  }
+  const moves = g.moves.map(moveToUci);
+  const flipped = pasteSide === 'b';
+  saveGame({ id: `${g.fen}|${moves.join(' ')}`, at: Date.now(), kind: 'pasted', fen: g.fen, moves, names: g.names, result: g.result, score: g.score, flipped });
+  renderGameList();
+  pasteText.value = '';
+  pasteText.blur(); // the review takes the keys
+  pasteNote(g.more ? 'There was more than one game in that text: this is the first.' : '');
+  openReview({ fen: g.fen, moves: g.moves, names: g.names, flipped, result: g.result, score: g.score });
+}
+pasteText.addEventListener('input', () => pasteNote(''));
+pasteText.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  reviewPasted();
+});
 
 // ── Daily puzzles (daily.ts) ────────────────────────────────────────────────
 
@@ -3149,6 +3211,12 @@ document.addEventListener('click', (e) => {
       break;
     case 'review-game':
       reviewSaved(Number(actionEl!.dataset.i));
+      break;
+    case 'paste-side':
+      setPasteSide(actionEl!.dataset.side === 'b' ? 'b' : 'w');
+      break;
+    case 'paste-review':
+      reviewPasted();
       break;
     case 'result-again':
       ui.resultDismissed = false;

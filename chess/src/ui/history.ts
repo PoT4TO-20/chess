@@ -1,8 +1,10 @@
 // Your finished games, kept in this browser for the Review tab (the newest first,
-// at most MAX). A game is saved once, when it ends: local, bot or online.
+// at most MAX). A game is saved once, when it ends: local, bot or online. Games pasted
+// into the Review tab are kept here too.
 
 import { Game } from '../game';
 import { findMove } from '../net/uci';
+import type { Score } from '../pgn';
 import type { Color, Move } from '../types';
 
 export interface SavedGame {
@@ -10,13 +12,15 @@ export interface SavedGame {
   id: string;
   /** When it ended (ms). */
   at: number;
-  kind: 'local' | 'bot' | 'online';
+  kind: 'local' | 'bot' | 'online' | 'pasted';
   fen: string;
   /** The moves, as UCI ("e2e4"). */
   moves: string[];
   names: Record<Color, string>;
   /** "Checkmate: You win!" and the like. */
   result: string;
+  /** Who won, for copying it as text (older games don't have it). */
+  score?: Score;
   /** Seen from Black's side. */
   flipped: boolean;
 }
@@ -33,10 +37,12 @@ export function savedGames(): SavedGame[] {
   }
 }
 
-/** Keep a finished game (a game already kept is left as it is). */
+/** Keep a finished game (a game already kept is left as it is; one pasted again takes its new side and place). */
 export function saveGame(game: SavedGame): void {
-  const list = savedGames();
-  if (list.some((g) => g.id === game.id)) return;
+  let list = savedGames();
+  const kept = list.find((g) => g.id === game.id);
+  if (kept && (kept.kind !== 'pasted' || game.kind !== 'pasted')) return;
+  list = list.filter((g) => g !== kept);
   list.unshift(game);
   try {
     localStorage.setItem(KEY, JSON.stringify(list.slice(0, MAX)));

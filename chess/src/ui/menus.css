@@ -606,7 +606,7 @@ html[data-fx='off'] .pz-node.current, html[data-fx='off'] .pz-token { animation:
 /* ── Review: the list of your finished games ── */
 .review-screen { width: min(620px, 100%); }
 .menu-sub { margin: -4px 0 4px; color: var(--muted); font-size: 13.5px; text-align: center; }
-.game-list { display: flex; flex-direction: column; gap: 6px; max-height: min(58vh, 520px); overflow-y: auto; padding-right: 2px; }
+.game-list { display: flex; flex-direction: column; gap: 6px; max-height: min(44vh, 440px); overflow-y: auto; padding-right: 2px; }
 .gl-row {
   display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline;
   padding: 10px 14px; border: 0; border-radius: 10px; text-align: left; cursor: pointer;
@@ -618,6 +618,26 @@ html[data-fx='off'] .pz-node.current, html[data-fx='off'] .pz-token { animation:
 .gl-who i { font-style: normal; color: var(--faint); font-weight: 500; }
 .gl-res { color: var(--accent); font-weight: 700; font-size: 13.5px; text-align: right; }
 .gl-meta { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+.paste { display: flex; flex-direction: column; gap: 8px; }
+.paste textarea {
+  width: 100%; box-sizing: border-box; padding: 10px 12px; resize: vertical; min-height: 84px; max-height: 40vh;
+  border: 0; border-radius: 10px; color: var(--ink); background: rgba(0, 0, 0, 0.28); box-shadow: inset 0 0 0 1px var(--panel-edge);
+  font: 16px/1.4 var(--font-ui); /* 16px: iPhones zoom in on anything smaller */
+}
+.paste textarea::placeholder { color: var(--muted); font-size: 14px; }
+.paste textarea:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.paste textarea[aria-invalid='true'] { box-shadow: inset 0 0 0 1.5px #e0705c; }
+.paste-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.paste-side { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+.paste-side button {
+  padding: 9px 14px; border: 0; border-radius: 10px; cursor: pointer; font: 700 14px var(--font-ui); color: var(--ink);
+  background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px var(--panel-edge);
+}
+.paste-side button:hover, .paste-side button:focus-visible { outline: none; background: rgba(255, 255, 255, 0.12); }
+.paste-side button[aria-pressed='true'] { color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.paste-note { margin: 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.paste-note:empty { display: none; }
+.paste-note.bad { color: #ff9d8a; }
 .gl-empty { margin: 8px 0; color: var(--muted); text-align: center; }
 
 /* ── Phones: the puzzle's task over the board (main.ts renderTaskPop) ── */

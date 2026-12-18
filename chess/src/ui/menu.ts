@@ -256,7 +256,7 @@ export function menuKey(e: KeyboardEvent): boolean {
     menuBack();
     return true;
   }
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target as HTMLElement).closest('input, select')) {
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target as HTMLElement).closest('input, select, textarea')) {
     if (moveFocus(e.key === 'ArrowLeft' ? -1 : 1)) {
       e.preventDefault();
       return true;
