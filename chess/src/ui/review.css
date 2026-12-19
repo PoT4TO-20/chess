@@ -14,7 +14,7 @@
 body.reviewing { overflow: hidden; }
 .rv-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .rv-copy { margin-left: auto; }
-.rv-pgn { width: 100%; box-sizing: border-box; flex: none; padding: 10px; border: 0; border-radius: 10px; font: 13px/1.4 ui-monospace, monospace; color: inherit; background: rgba(0, 0, 0, 0.35); }
+.rv-pgn { width: 100%; box-sizing: border-box; flex: none; padding: 10px; border: 0; border-radius: 10px; font: 13px/1.4 'Potato Emoji', ui-monospace, monospace; color: inherit; background: rgba(0, 0, 0, 0.35); }
 .rv-top h2 { margin: 0; font-size: clamp(18px, 2.4vw, 26px); letter-spacing: 0.04em; }
 .review button { font: inherit; color: inherit; cursor: pointer; }
 .rv-close, .rv-nav button {
@@ -22,7 +22,7 @@ body.reviewing { overflow: hidden; }
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); font-weight: 700;
 }
 .rv-close:hover, .rv-nav button:hover { background: rgba(255, 255, 255, 0.16); }
-.review kbd { font: 700 11px ui-monospace, monospace; padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, 0.35); margin-left: 4px; }
+.review kbd { font: 700 11px 'Potato Emoji', ui-monospace, monospace; padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, 0.35); margin-left: 4px; }
 
 .rv-main { display: flex; gap: clamp(12px, 2.5vw, 30px); align-items: flex-start; justify-content: center; flex-wrap: wrap; }
 .rv-boardwrap { display: flex; gap: 8px; --size: min(calc(100vh - var(--topbar-h, 48px) - 110px), 640px, 92vw); }
@@ -34,7 +34,7 @@ body.reviewing { overflow: hidden; }
 .review.flipped .rv-evaltext { transform: translateX(-50%) scaleY(-1); }
 .rv-evalfill { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #f4f1ea; transition: height 0.35s ease; }
 .rv-evaltext {
-  position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); font: 800 9px system-ui, sans-serif;
+  position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); font: 800 9px 'Potato Emoji', system-ui, sans-serif;
   color: #2a302d; writing-mode: vertical-rl; rotate: 180deg;
 }
 .rv-evaltext.black-ahead { bottom: auto; top: 4px; color: #f4f1ea; }
@@ -59,7 +59,7 @@ body.reviewing { overflow: hidden; }
 /* the grade badge: a little potato-shaped blob, in the grade's colour */
 .rv-badge {
   position: absolute; top: -2%; right: -2%; z-index: 2; min-width: 42%; height: 42%; padding: 0 4%;
-  display: grid; place-items: center; font: 900 clamp(10px, 1.6vmin, 16px) system-ui, sans-serif; color: #fff;
+  display: grid; place-items: center; font: 900 clamp(10px, 1.6vmin, 16px) 'Potato Emoji', system-ui, sans-serif; color: #fff;
   border-radius: 46% 54% 42% 58% / 52% 44% 56% 48%; background: var(--c, #888);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 -3px 0 rgba(0, 0, 0, 0.18), inset 0 2px 0 rgba(255, 255, 255, 0.3);
   animation: rv-pop 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
