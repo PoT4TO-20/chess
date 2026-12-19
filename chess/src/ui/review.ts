@@ -29,7 +29,14 @@ export interface ReviewInput {
   result: string;
   /** Who won, when the board alone doesn't say (a resignation, the clock). */
   score?: Score;
+  /** Your side and the game's id, in your own games against a bot or online: its moves are counted (grades.ts). */
+  you?: Color | null;
+  id?: string;
 }
+
+/** Called each time a review is complete: when the engine is done, and when a done one is opened again. */
+let onDone: (game: ReviewInput, counts: Record<Color, Record<Grade, number>>) => void = () => {};
+export const onReviewDone = (run: typeof onDone): void => void (onDone = run);
 
 interface Ply {
   board: (Piece | null)[];
@@ -197,6 +204,7 @@ export function openReview(game: ReviewInput): void {
   root!.classList.toggle('flipped', game.flipped);
   show(at);
   if (evals.some((v) => v === null)) void analyse();
+  else onDone(game, counts());
 }
 
 function setup(game: ReviewInput): void {
@@ -262,7 +270,9 @@ async function analyse(): Promise<void> {
     renderGraph();
     if (i === at || i === at + 1 || i === at - 1) show(at);
   }
-  if (run === running) show(at);
+  if (run !== running) return;
+  show(at);
+  onDone(input!, counts());
 }
 
 function gradeAt(i: number): void {

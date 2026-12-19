@@ -638,6 +638,17 @@ html[data-fx='off'] .pz-node.current, html[data-fx='off'] .pz-token { animation:
 .paste-note { margin: 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
 .paste-note:empty { display: none; }
 .paste-note.bad { color: #ff9d8a; }
+/* your moves by grade, in the games you reviewed (grades.ts) */
+.grade-totals { padding: 12px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); box-shadow: inset 0 0 0 1px var(--panel-edge); }
+.grade-totals[hidden] { display: none; }
+.gt-head { margin: 0; font-size: 13.5px; color: var(--muted); }
+.gt-head b { color: var(--ink); }
+.gt-list { display: grid; grid-template-columns: repeat(2, minmax(min-content, 1fr)); gap: 5px clamp(12px, 4vw, 28px); margin: 10px 0 0; padding: 0; list-style: none; }
+.gt-list li { display: flex; align-items: center; gap: 7px; font-size: 13.5px; white-space: nowrap; }
+.gt-list .rv-dot { margin: 0; flex: none; }
+@media (max-width: 480px) { .grade-totals { padding: 10px; } .gt-list li { gap: 5px; font-size: 12.5px; } }
+.gt-list strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.gt-list .none { color: var(--muted); }
 .gl-empty { margin: 8px 0; color: var(--muted); text-align: center; }
 
 /* ── Phones: the puzzle's task over the board (main.ts renderTaskPop) ── */

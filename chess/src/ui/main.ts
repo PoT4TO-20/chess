@@ -10,7 +10,8 @@ import './menus.css';
 import './review.css';
 import { closeReview, openReview, reviewKey } from './review';
 import { parseGame, scoreOf, type Score } from '../pgn';
-import { movesOf, savedGames, saveGame } from './history';
+import { movesOf, savedGames, saveGame, sideOf } from './history';
+import { askTotals, renderTotals, startGrades } from './grades';
 import { Game } from '../game';
 import { NotImplementedError } from '../todo';
 import { type ChessGame, type Color, type GameStatus, type Move, type Piece, type PieceType, type Square, START_FEN } from '../types';
@@ -692,6 +693,10 @@ function resultScore(): Score {
   return (ui.game && scoreOf(ui.game as Game)) ?? '*';
 }
 
+/** Your side in the game on the board: null in pass and play, and when watching. */
+const mySide = (): Color | null => (ui.online ? ui.online.you : ui.bot ? other(ui.bot.color) : null);
+const gameKey = (): string => ui.online?.gameId ?? `${gameStartFen()}|${ui.records.map((r) => moveToUci(r.move)).join(' ')}`;
+
 /** Keep the game that just ended for the Review tab (history.ts). */
 function rememberGame(): void {
   const g = ui.game;
@@ -701,7 +706,7 @@ function rememberGame(): void {
   const fen = gameStartFen();
   const moves = ui.records.map((r) => moveToUci(r.move));
   saveGame({
-    id: s?.gameId ?? `${fen}|${moves.join(' ')}`,
+    id: gameKey(),
     at: Date.now(),
     kind: s ? 'online' : ui.bot ? 'bot' : 'local',
     fen,
@@ -710,6 +715,7 @@ function rememberGame(): void {
     result: resultLine(),
     score: resultScore(),
     flipped: ui.flipped,
+    you: mySide() ?? undefined,
   });
 }
 
@@ -723,6 +729,8 @@ function openGameReview(): void {
     flipped: ui.flipped,
     result: resultLine(),
     score: resultScore(),
+    you: mySide(),
+    id: gameKey(),
   });
 }
 
@@ -2082,7 +2090,11 @@ onScreenOpen((to, from) => {
   const el = document.querySelector<HTMLElement>(`#menu [data-screen="${to}"]`);
   if (to === 'skins') renderSkins();
   if (to === 'daily') void renderDaily();
-  if (to === 'review') renderGameList();
+  if (to === 'review') {
+    renderGameList();
+    renderTotals();
+    askTotals();
+  }
   if (to === 'boards') renderBoards();
   if (el) {
     dressButtons(el);
@@ -2133,7 +2145,7 @@ function reviewSaved(i: number): void {
   const g = savedGames()[i];
   const moves = g && movesOf(g);
   if (!g || !moves) return;
-  openReview({ fen: g.fen, moves, names: g.names, flipped: g.flipped, result: g.result, score: g.score });
+  openReview({ fen: g.fen, moves, names: g.names, flipped: g.flipped, result: g.result, score: g.score, you: sideOf(g), id: g.id });
 }
 
 // The paste box above the list: any game as text (pgn.ts), seen from the side you played
@@ -3453,5 +3465,6 @@ void (async () => {
     startOnline({ type: 'join', gameId: linkedGame, token: loadToken(linkedGame), ticket: ticketOf(acct), mobile: MOBILE }, linkedGame);
   }
 })();
+startGrades();
 if (!linkedGame && !new URLSearchParams(location.search).get('fen')) void startUp();
 void loadSiteBots();

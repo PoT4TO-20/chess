@@ -23,6 +23,17 @@ export interface SavedGame {
   score?: Score;
   /** Seen from Black's side. */
   flipped: boolean;
+  /** The side you played, in bot and online games (older games don't have it). */
+  you?: Color;
+}
+
+/** The side you had in a kept game: null for pass and play, pasted games, and when it isn't known. */
+export function sideOf(game: SavedGame): Color | null {
+  if (game.kind !== 'bot' && game.kind !== 'online') return null;
+  if (game.you) return game.you;
+  // bot games kept before the side was: you're the one called "You"
+  if (game.kind === 'bot' && (game.names.w === 'You') !== (game.names.b === 'You')) return game.names.w === 'You' ? 'w' : 'b';
+  return null;
 }
 
 const KEY = 'chess:games';
