@@ -5,6 +5,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { boardsStale, boardsAction, renderBoards } from './boards';
+import './emoji.css';
 import './style.css';
 import './menus.css';
 import './review.css';

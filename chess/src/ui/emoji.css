@@ -1,0 +1,9 @@
+/* Written by scripts/emoji/build.py: our own emoji, first in the font lists of the site and
+   the games. It holds only these characters; all other text uses the next font in the list. */
+@font-face {
+  font-family: 'Potato Emoji';
+  src: url('emoji.woff2') format('woff2');
+  font-weight: 100 900; /* never thickened for bold */
+  font-display: block;
+  unicode-range: U+21BA, U+21BB, U+238B, U+23ED, U+23EE, U+23F3, U+23F8, U+25B6, U+25BC, U+25C0, U+2605, U+2630, U+265A, U+265B, U+265C, U+265D, U+265E, U+265F, U+2691, U+26CF, U+270B, U+2713, U+2715, U+2717, U+2728, U+2739, U+1F30C, U+1F31F, U+1F331, U+1F389, U+1F393, U+1F3A8, U+1F3C5, U+1F3C6, U+1F409, U+1F423, U+1F441, U+1F446, U+1F451, U+1F47B, U+1F47E, U+1F4A1, U+1F4A5, U+1F4C5, U+1F4CA, U+1F4F1, U+1F507, U+1F50A, U+1F50D, U+1F512, U+1F513, U+1F525, U+1F579, U+1F5A5, U+1F5D3, U+1F60E, U+1F6A9, U+1F6F0, U+1F916, U+1F91A, U+1F954, U+1F95A, U+1F989, U+1F98A, U+1F9D9, U+1F9E9, U+FE0F;
+}
