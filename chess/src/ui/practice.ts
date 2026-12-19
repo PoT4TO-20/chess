@@ -4,7 +4,10 @@
 //    game → site   {type: 'practice-query'}  {type: 'practice-done'}
 //                  {type: 'xp', amount, counts?}
 //                  {type: 'puzzles', ids, rating} newly completed puzzles, the puzzle rating
+//                  {type: 'grades', id, counts} a reviewed game's id and your moves by grade (grades.ts)
 //    site → game   {type: 'practice-status', done, lessons, xp, games, wins, puzzlesDone, puzzleRating}
+//                  (also signedIn, and grades: the account's moves by grade, as below)
+//                  {type: 'grades', grades, id?} the totals after a reviewed game was added
 //                  {type: 'open-puzzles'} ("Open the puzzles" on the game page)
 //  (lessons: the ids of the lessons chess once had, finished; their XP stays)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -56,7 +59,7 @@ export const markWelcomed = () => set(WELCOMED_KEY, '1');
 export const savedTips = () => list(TIPS_KEY);
 export const saveTips = (ids: Iterable<string>) => set(TIPS_KEY, JSON.stringify([...ids].sort()));
 
-const embedded = window.parent !== window;
+export const embedded = window.parent !== window;
 
 /** Tell the website (when inside it). Messages are JSON text, like the other games. */
 export function tellSite(message: { type: string; [k: string]: unknown }): void {
@@ -78,9 +81,9 @@ export interface SiteProgress {
 
 const count = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
 
-function readMessage(
+export function readMessage(
   e: MessageEvent,
-): { type?: string; done?: boolean; lessons?: unknown; xp?: unknown; games?: unknown; wins?: unknown; puzzlesDone?: unknown; puzzleRating?: unknown } | null {
+): { type?: string; done?: boolean; lessons?: unknown; xp?: unknown; games?: unknown; wins?: unknown; puzzlesDone?: unknown; puzzleRating?: unknown; signedIn?: unknown; grades?: unknown; id?: unknown } | null {
   if (e.origin !== location.origin) return null;
   let data: unknown = e.data;
   if (typeof data === 'string') {

@@ -4,6 +4,8 @@
   display: flex; flex-direction: column; gap: 12px; padding: 14px clamp(10px, 3vw, 36px) 20px;
   color: #ece6d8;
   background: #141b18;
+}
+.review, .grade-totals {
   /* the usual review colours (as on chess.com): teal, blue, greens, then yellow to red */
   --g-brilliant: #1baca6; --g-great: #5c8bb0; --g-best: #81b64c; --g-excellent: #96bc4b; --g-good: #97af8b;
   --g-inaccuracy: #f7c045; --g-mistake: #e58f2a; --g-miss: #ee6b55; --g-blunder: #ca3431; --g-forced: #9e9e9e;
