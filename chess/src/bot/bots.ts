@@ -56,7 +56,7 @@ export const BUILTIN_BOTS: Bot[] = [
   { id: 'bot3', name: 'Rook-ie', avatar: '🦊', elo: 1200, about: 'A solid club beginner', winXp: 100 },
   { id: 'bot4', name: 'Gambit', avatar: '🦉', elo: 1600, about: 'Sees tactics, punishes loose pieces', winXp: 140 },
   { id: 'bot5', name: 'Bishop Prime', avatar: '🐉', elo: 2000, about: 'Expert: plans, traps and endgames', winXp: 190 },
-  { id: 'bot6', name: 'Deep Spud', avatar: '👾', elo: 2500, about: 'Master strength. Good luck', winXp: 250 },
+  { id: 'bot6', name: 'Deep Potato', avatar: '👾', elo: 2500, about: 'Master strength. Good luck', winXp: 250 },
 ];
 
 /** The built-in bots' lines (the Owner can change them on the site's Owner tools page). */

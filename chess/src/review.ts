@@ -161,7 +161,7 @@ const LINES: Record<Grade, string[]> = {
   ],
   best: [
     '{san}: exactly what my enchanted scroll recommends.',
-    'Spud-tacular. {san} is the best move on the board.',
+    'Potato-tacular. {san} is the best move on the board.',
     'A true knight of the Round Potato would play {san}. And so it was.',
     '{san}. Crisp, golden, perfectly cooked. The best move.',
   ],
@@ -177,11 +177,11 @@ const LINES: Record<Grade, string[]> = {
   ],
   inaccuracy: [
     'Hmm. {san} is a little undercooked. {best} was the better spell.',
-    '{san}?! Not a disaster, but the advantage leaks out like steam from a baked spud. {best} was better.',
+    '{san}?! Not a disaster, but the advantage leaks out like steam from a baked potato. {best} was better.',
     'A small slip, squire. {best} would have kept more.',
   ],
   mistake: [
-    'Alas! {san} lets the advantage slide off like butter off a hot spud. {best} held firm.',
+    'Alas! {san} lets the advantage slide off like butter off a hot potato. {best} held firm.',
     '{san}? A mistake. The foe gets a real chance now. {best} was the way.',
     'By the great root! {san} is a mistake. Mine scroll says {best}.',
   ],
