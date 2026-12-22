@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  Ratings for the arcade games' rated 1v1 matches (Tetris Battle, Tetris Race,
-//  Minesweeper race). Same Glicko-2 system, seasons, leagues and ranks as chess
+//  Minesweeper race, Peel Typer race). Same Glicko-2 system, seasons, leagues and ranks as chess
 //  (ratings.ts, leagues.ts): a league is a pool on one kind of device
 //  ('tetris-battle', 'tetris-battle-mobile'); 5 placement matches, then a rank.
 //
@@ -30,8 +30,8 @@ import {
 } from './ratings';
 import type { Identity } from './tickets';
 
-export type Pool = 'tetris-battle' | 'tetris-race' | 'tetris-duel' | 'minesweeper';
-export const POOLS: Pool[] = ['tetris-battle', 'tetris-race', 'tetris-duel', 'minesweeper'];
+export type Pool = 'tetris-battle' | 'tetris-race' | 'tetris-duel' | 'minesweeper' | 'typer';
+export const POOLS: Pool[] = ['tetris-battle', 'tetris-race', 'tetris-duel', 'minesweeper', 'typer'];
 export { leagueId, shown, changeShown, type ShownRating, type RatingChangeShown };
 
 export interface ArcadeHistoryEntry {
