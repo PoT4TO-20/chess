@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  Websocket server for online games: chess, Tetris 1v1 (server/tetris.ts; its
-//  messages start with "t-") and Minesweeper 1v1 races (server/minesweeper.ts;
-//  "m-").
+//  messages start with "t-"), Minesweeper 1v1 races (server/minesweeper.ts;
+//  "m-") and Peel Typer 1v1 races (server/typer.ts; "k-").
 //
 //    npm run server   (dev, restarts on save)     npm start   (production)
 //
@@ -24,6 +24,7 @@ import { type RatingStore, memoryStore, redisStore } from './ratings';
 import { type Conn, Lobby } from './room';
 import { type SweepClientMessage, type SweepConn, SweepLobby, type SweepServerMessage } from './minesweeper';
 import { type TetrisClientMessage, type TetrisConn, TetrisLobby, type TetrisServerMessage } from './tetris';
+import { type TyperClientMessage, type TyperConn, TyperLobby, type TyperServerMessage } from './typer';
 
 const PORT = Number(process.env.PORT) || 8080;
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
@@ -41,18 +42,19 @@ const store: RatingStore =
     : memoryStore();
 
 const lobby = new Lobby({ store, ticketSecret: TICKET_SECRET });
-// rated Tetris / Minesweeper matches: ratings in the same Redis as chess (or memory)
+// rated Tetris / Minesweeper / Peel Typer matches: ratings in the same Redis as chess (or memory)
 const arcade: ArcadeStore =
   REDIS_URL && REDIS_TOKEN
     ? redisArcadeStore(new Redis({ url: REDIS_URL, token: REDIS_TOKEN, automaticDeserialization: false }))
     : memoryArcadeStore();
 const tetris = new TetrisLobby(TICKET_SECRET, arcade);
 const sweeper = new SweepLobby(TICKET_SECRET, arcade);
+const typer = new TyperLobby(TICKET_SECRET, arcade);
 
 const http = createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain' });
-    res.end(`ok ${lobby.rooms.size} games, ${tetris.rooms.size} tetris matches, ${sweeper.rooms.size} minesweeper matches`);
+    res.end(`ok ${lobby.rooms.size} games, ${tetris.rooms.size} tetris matches, ${sweeper.rooms.size} minesweeper matches, ${typer.rooms.size} typing races`);
     return;
   }
   res.writeHead(404, { 'content-type': 'text/plain' });
@@ -71,8 +73,8 @@ wss.on('connection', (ws) => {
   alive.set(ws, true);
   ws.on('pong', () => alive.set(ws, true));
 
-  const conn: Conn & TetrisConn & SweepConn = {
-    send(msg: ServerMessage | TetrisServerMessage | SweepServerMessage) {
+  const conn: Conn & TetrisConn & SweepConn & TyperConn = {
+    send(msg: ServerMessage | TetrisServerMessage | SweepServerMessage | TyperServerMessage) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     },
   };
@@ -92,6 +94,7 @@ wss.on('connection', (ws) => {
     try {
       if (msg.type.startsWith('t-')) tetris.handle(conn, msg as unknown as TetrisClientMessage);
       else if (msg.type.startsWith('m-')) sweeper.handle(conn, msg as unknown as SweepClientMessage);
+      else if (msg.type.startsWith('k-')) typer.handle(conn, msg as unknown as TyperClientMessage);
       else lobby.handle(conn, msg);
     } catch (err) {
       console.error('Error handling', msg, err);
@@ -103,6 +106,7 @@ wss.on('connection', (ws) => {
     lobby.disconnect(conn);
     tetris.disconnect(conn);
     sweeper.disconnect(conn);
+    typer.disconnect(conn);
   });
 });
 
@@ -122,6 +126,7 @@ const cleanup = setInterval(() => {
   lobby.sweep();
   tetris.sweep();
   sweeper.sweep();
+  typer.sweep();
 }, 10 * 60_000);
 
 wss.on('close', () => {
