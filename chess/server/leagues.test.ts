@@ -22,7 +22,7 @@ describe('ranks', () => {
     expect(rankName(rankFor(900))).toBe('Chip II');
     expect(rankName(rankFor(1200))).toBe('Wedge I');
     expect(rankName(rankFor(3449))).toBe('Golden III');
-    expect(rankName(rankFor(3450))).toBe('Legendary Spud');
+    expect(rankName(rankFor(3450))).toBe('Legendary Potato');
     // every division is 150 wide
     for (let step = 0; step < 21; step++) expect(lineOf(step + 1) - lineOf(step)).toBe(150);
   });

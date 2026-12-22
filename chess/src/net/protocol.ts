@@ -32,7 +32,7 @@ export type Clocks = Record<Color, number>;
 
 export type OfferKind = 'draw' | 'rematch';
 
-/** A rank: tier index (Peel … Legendary Spud, see server/leagues.ts) and division 1–3 (0 at the top). */
+/** A rank: tier index (Peel … Legendary Potato, see server/leagues.ts) and division 1–3 (0 at the top). */
 export interface Rank {
   tier: number;
   division: number;

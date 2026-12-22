@@ -1487,18 +1487,18 @@ const lessonHost = $('#practice');
 coach.init(lessonHost);
 
 // ── Ranks ──
-// Everyone starts as a Sprout and earns Spud, Hot Potato and up to Cosmic Tater, by meeting every
+// Everyone starts as a Sprout and earns Potato, Hot Potato and up to Cosmic Potato, by meeting every
 // goal of the rank: puzzles, online games and XP. The rank is never stored or
 // picked: rank() works it out. Keep in step with the website's src/lessons.js.
 const RANKS = [
   { emoji: '🌱', label: 'Sprout' },
-  { emoji: '🥔', label: 'Spud' },
+  { emoji: '🥔', label: 'Potato' },
   { emoji: '🔥', label: 'Hot Potato' },
-  { emoji: '🌟', label: 'Super Spud' },
-  { emoji: '🧙', label: 'Spud Sage' },
-  { emoji: '👑', label: 'Tater Royalty' },
-  { emoji: '🛰️', label: 'Spudnik' },
-  { emoji: '🌌', label: 'Cosmic Tater' },
+  { emoji: '🌟', label: 'Super Potato' },
+  { emoji: '🧙', label: 'Potato Sage' },
+  { emoji: '👑', label: 'Potato Royalty' },
+  { emoji: '🛰️', label: 'Potato Satellite' },
+  { emoji: '🌌', label: 'Cosmic Potato' },
 ];
 type GoalKey = 'games' | 'wins' | 'puzzles';
 type Goal = { key: GoalKey; need: number; text: string } | { xp: number };
@@ -2380,7 +2380,7 @@ function goalMet(g: Goal): boolean {
   return have(g.key) >= g.need;
 }
 
-/** 0 Sprout, 1 Spud, 2 Hot Potato … 7 Cosmic Tater. */
+/** 0 Sprout, 1 Potato, 2 Hot Potato … 7 Cosmic Potato. */
 function rank(): number {
   let r = 0;
   for (const goals of RANK_GOALS) {
@@ -2541,7 +2541,7 @@ let wantPuzzles = onOpenPuzzles(() => {
   if (!ui.online) openPuzzles();
 });
 
-// ── Tips during a real game (Sprout and Spud players, each tip once) ──
+// ── Tips during a real game (Sprout and Potato players, each tip once) ──
 function tip(id: string, text: string): void {
   if (tipsSeen.has(id) || rank() === 2 || ui.puzzle) return;
   tipsSeen.add(id);

@@ -48,7 +48,7 @@ describe("the Owner's bot changes", () => {
     applyBotChanges([
       { id: 'bot1', name: 'Pebbles', avatar: '🐥', elo: 300, about: 'x', winXp: 30, style: 'aggressive', lines: { start: ['Hello!'] } },
       { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: 800, about: '', winXp: 70, hidden: true },
-      { id: 'c-abc123', name: 'Spud Jr', avatar: '🥔', elo: [1000, 1100], about: 'New', winXp: 90, style: 'nonsense', lines: { win: ['Mash!'] } },
+      { id: 'c-abc123', name: 'Potato Jr', avatar: '🥔', elo: [1000, 1100], about: 'New', winXp: 90, style: 'nonsense', lines: { win: ['Mash!'] } },
       { id: 'bot5', deleted: true },
       { id: 'broken' },
     ]);
@@ -145,7 +145,7 @@ describe('openings and pictures', () => {
     applyBotChanges([
       { id: 'bot1', name: 'Pebble', avatar: '🐣', elo: 400, winXp: 40 },
       { id: 'bot2', name: 'Sprocket', avatar: '🤖', elo: 800, winXp: 70, pic: 'abc123' },
-      { id: 'c-abc123', name: 'Spud', avatar: '🥔', elo: 900, winXp: 9, opening: ['d4', 'd5', '<b>'] },
+      { id: 'c-abc123', name: 'Potato', avatar: '🥔', elo: 900, winXp: 9, opening: ['d4', 'd5', '<b>'] },
       { id: 'c-def456', name: 'Book', avatar: '📖', elo: 900, winXp: 9, opening: [['e4', 'e5'], ['d4', 'd5/Nf6']] },
     ]);
     expect(BOT_BY_ID.bot1.pic).toBe('bots/bot1.svg');

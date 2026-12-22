@@ -4,7 +4,7 @@
 
 import type { Rank } from './protocol';
 
-export const TIERS = ['Peel', 'Chip', 'Wedge', 'Hash Brown', 'Baked', 'Mashed', 'Golden', 'Legendary Spud'] as const;
+export const TIERS = ['Peel', 'Chip', 'Wedge', 'Hash Brown', 'Baked', 'Mashed', 'Golden', 'Legendary Potato'] as const;
 export const PLACEMENTS = 5;
 
 /** { tier: 2, division: 2 } → "Wedge II"; the top tier has no division. */

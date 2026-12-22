@@ -9,7 +9,7 @@
 //  coach.hideBar()
 //  coach.welcome(data, onAction)  first run: you start as a Sprout; onAction('start' | 'play')
 //  coach.rank(data, onAction)     the rank card: XP and the next rank's goals; onAction('close' | 'puzzles')
-//  coach.rankUp(data, onAction)   "You're a Spud now!"; onAction('close' | 'rank')
+//  coach.rankUp(data, onAction)   "You're a Potato now!"; onAction('close' | 'rank')
 //  coach.rankLine(host, data, onClick)  the rank and XP bar next to the game's buttons
 //  coach.xp(amount)               "+150 XP" after a game
 //  coach.tip(text)                a hint bubble during a real game
