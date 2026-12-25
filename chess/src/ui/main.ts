@@ -856,7 +856,12 @@ function renderPromotion(): void {
       btn.className = 'promo-btn';
       btn.title = `Promote to ${PIECE_NAME[type]}`;
       btn.append(pieceEl({ type, color }));
-      btn.addEventListener('click', () => {
+      // On a phone, the tap that moved the pawn ends on the queen that has just appeared under
+      // the finger: only a press that started on the button picks it (or a key: detail 0).
+      let pressed = false;
+      btn.addEventListener('pointerdown', () => (pressed = true));
+      btn.addEventListener('click', (e) => {
+        if (!pressed && e.detail !== 0) return;
         ui.promotion = null;
         pending.pick(type);
       });
