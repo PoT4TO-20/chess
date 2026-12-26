@@ -9,6 +9,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>Chess</title>
+    <!-- the cave's shared colours, type and stone, on the site (the game's own look: src/ui/look.css) -->
+    <link rel="stylesheet" href="../shared/cavern.css" vite-ignore />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='8' height='8' fill='%23ecdfc4'/%3E%3Crect x='8' width='8' height='8' fill='%236f8f7a'/%3E%3Crect y='8' width='8' height='8' fill='%236f8f7a'/%3E%3Crect x='8' y='8' width='8' height='8' fill='%23ecdfc4'/%3E%3C/svg%3E"
@@ -66,8 +68,10 @@
           <!-- Game-over card -->
           <div id="result" class="result" hidden>
             <div class="result-card" role="dialog" aria-live="polite">
+              <div class="result-crest" aria-hidden="true"></div>
               <p class="result-kicker"></p>
               <h2 class="result-title"></h2>
+              <dl class="result-facts"></dl>
               <p class="result-rating" hidden></p>
               <div class="result-actions">
                 <button type="button" class="btn btn--primary" data-action="new" id="result-primary">New game</button>

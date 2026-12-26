@@ -1,12 +1,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  menu-art.ts: how the menus look and move.
 //
-//  - Piece buttons (.pc-btn): three outlines of one chess piece, layered and
-//    gently swaying (each button gets a piece at random; its three layers are
-//    the same piece), the button's icon in the middle, a few tiny pieces
-//    drifting round it. The outlines are masks (pieces/outline/*.svg), so the
-//    colours come from CSS.
-//  - Behind the menus: pieces of the current set drifting down (#menu-fall).
+//  - Piece buttons (.pc-btn): a piece of the current set standing on a stone
+//    (each button gets one at random), two swaying outlines of it behind, the
+//    button's icon on a brass coin, a few tiny pieces drifting round it. The
+//    outlines are masks (pieces/outline/*.svg), so the colours come from CSS.
+//  - Behind the menus: dust floating in the candle light (#menu-fall).
 //  - Opening a screen: the pressed button's outlines swell and fade, and the
 //    new screen's buttons come in one after another.
 //  Effects Off (or reduced motion) keeps everything still.
@@ -54,6 +53,7 @@ function dress(btn: HTMLElement, avoid: Set<PieceType>): void {
   const icon = ICONS[btn.dataset.icon ?? ''];
   frame.innerHTML =
     '<i></i><i></i><i></i>' +
+    `<span class="pc-solid" style="background-image:url(&quot;${pieceUrl({ type, color: 'w' })}&quot;)"></span>` +
     (icon ? `<svg class="ic" viewBox="0 0 48 48" aria-hidden="true">${icon}</svg>` : '') +
     (btn.dataset.badge ? `<b class="pc-badge">${btn.dataset.badge}</b>` : '');
   // tiny pieces drifting round it, any type
@@ -89,7 +89,7 @@ export function launchFrom(btn: HTMLElement): void {
   const r = frame.getBoundingClientRect();
   const ghost = frame.cloneNode(true) as HTMLElement;
   ghost.classList.add('pc-launch');
-  ghost.querySelectorAll('.pc-bit, .ic, .pc-badge').forEach((el) => el.remove());
+  ghost.querySelectorAll('.pc-bit, .ic, .pc-badge, .pc-solid').forEach((el) => el.remove());
   Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   document.body.append(ghost);
   ghost.addEventListener('animationend', () => ghost.remove());
@@ -105,79 +105,68 @@ export function enterScreen(el: HTMLElement): void {
   el.querySelectorAll<HTMLElement>('.pc-btn').forEach((b, i) => b.style.setProperty('--i', String(i)));
 }
 
-// ── Pieces drifting down behind the menus ──
-interface Faller {
-  img: HTMLImageElement;
+// ── Dust in the candle light, behind the menus ──
+interface Mote {
   x: number;
   y: number;
   size: number;
-  speed: number;
-  spin: number;
-  angle: number;
+  rise: number;
+  sway: number;
+  phase: number;
   alpha: number;
 }
-const images = new Map<string, HTMLImageElement>();
-function image(url: string): HTMLImageElement {
-  let img = images.get(url);
-  if (!img) {
-    img = new Image();
-    img.src = url;
-    images.set(url, img);
-  }
-  return img;
-}
-function newFaller(w: number, h: number, anywhere: boolean): Faller {
-  const type = TYPES[Math.floor(Math.random() * TYPES.length)];
-  const color = Math.random() < 0.5 ? 'w' : 'b';
-  const size = rnd(34, 86);
-  return {
-    img: image(pieceUrl({ type, color })),
-    x: rnd(0, w),
-    y: anywhere ? rnd(-size, h) : -size - rnd(0, h * 0.3),
-    size,
-    speed: rnd(8, 22) * (size / 60),
-    spin: rnd(-0.25, 0.25),
-    angle: rnd(-0.4, 0.4),
-    alpha: rnd(0.06, 0.16),
-  };
+const MOTES = 34;
+/** One soft speck, drawn once and stamped for every mote. */
+function speck(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  const light = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  light.addColorStop(0, 'rgba(255, 238, 200, 1)');
+  light.addColorStop(0.25, 'rgba(255, 205, 130, 0.55)');
+  light.addColorStop(1, 'rgba(255, 170, 80, 0)');
+  g.fillStyle = light;
+  g.fillRect(0, 0, 32, 32);
+  return c;
 }
 
-/** Pieces drifting down on `canvas` until the returned function is called. */
+/** Motes of dust floating up on `canvas` until the returned function is called. */
 export function startFall(canvas: HTMLCanvasElement): () => void {
   let raf = 0;
   const ctx = canvas.getContext('2d');
   if (!ctx) return () => {};
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const fit = () => {
-    canvas.width = canvas.clientWidth * dpr;
-    canvas.height = canvas.clientHeight * dpr;
-  };
-  fit();
+  const stamp = speck();
+  // (soft specks: one canvas pixel per screen pixel is plenty)
   const w = () => canvas.clientWidth;
   const h = () => canvas.clientHeight;
-  const fallers = Array.from({ length: 16 }, () => newFaller(w(), h(), true));
+  const motes: Mote[] = Array.from({ length: MOTES }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    size: rnd(3, 11),
+    rise: rnd(4, 14),
+    sway: rnd(6, 26),
+    phase: rnd(0, Math.PI * 2),
+    alpha: rnd(0.2, 0.7),
+  }));
   let last = performance.now();
+  let time = 0;
   const draw = (now: number) => {
-    if (canvas.width !== canvas.clientWidth * dpr || canvas.height !== canvas.clientHeight * dpr) fit();
+    const W = w();
+    const H = h();
+    if (canvas.width !== W || canvas.height !== H) {
+      canvas.width = W;
+      canvas.height = H;
+    }
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w(), h());
     const moving = !still();
-    for (let i = 0; i < fallers.length; i++) {
-      const f = fallers[i];
-      if (moving) {
-        f.y += f.speed * dt;
-        f.angle += f.spin * dt;
-        if (f.y > h() + f.size) fallers[i] = newFaller(w(), h(), false);
-      }
-      if (!f.img.complete) continue;
-      ctx.save();
-      ctx.globalAlpha = f.alpha;
-      ctx.translate(f.x, f.y);
-      ctx.rotate(f.angle);
-      ctx.drawImage(f.img, -f.size / 2, -f.size / 2, f.size, f.size);
-      ctx.restore();
+    if (moving) time += dt;
+    ctx.clearRect(0, 0, W, H);
+    for (const m of motes) {
+      if (moving) m.y -= (m.rise * dt) / Math.max(1, H);
+      if (m.y < -0.03) m.y = 1.03;
+      ctx.globalAlpha = m.alpha * (0.6 + 0.4 * Math.sin(time * 0.9 + m.phase));
+      ctx.drawImage(stamp, m.x * W + Math.sin(time * 0.3 + m.phase) * m.sway, m.y * H, m.size, m.size);
     }
     raf = requestAnimationFrame(draw);
   };
