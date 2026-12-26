@@ -130,6 +130,7 @@ import { type RankData, coach } from './coach';
 import { engine } from '../bot/engine';
 import { BOTS, BOT_BY_ID, BUILTIN_BOTS, type Bot, type BotMoment, type MoveTraits, applyBotChanges, botLine, chooseMove, nextRandomLine, openingMoves, pickElo, plainSan, searchFor, thinkDelay } from '../bot/bots';
 import { type Arrow, hasMarks, markColor, marksSvg, newMarks, squareFill, toggleMark } from './marks';
+import './look.css'; // the cave: last, it goes over the others
 
 /** True while a drag-and-drop is being completed: the piece is already where it was dropped, so no slide. */
 let droppedByDrag = false;
@@ -436,6 +437,7 @@ function render(): void {
       if (last && (sq === last.from || sq === last.to)) cell.classList.add('last-move');
       if (sq === ui.selected) cell.classList.add('selected');
       if (sq === checkSquare) cell.classList.add('in-check');
+      if (sq === checkSquare && status?.kind === 'checkmate') cell.classList.add('is-mated');
       if (premoveSquares.has(sq)) cell.classList.add('premove');
       if (piece && !over && g && ((piece.color === turn && canMoveNow(turn)) || piece.color === premover)) {
         cell.classList.add('movable');
@@ -797,6 +799,7 @@ function renderResult(status: GameStatus | null): void {
     const text = describeResult(onlineResult);
     kicker.textContent = text.kicker;
     title.textContent = text.title;
+    renderResultFacts(onlineResult.winner);
     resultEl.hidden = false;
     return;
   }
@@ -815,7 +818,36 @@ function renderResult(status: GameStatus | null): void {
     kicker.textContent = 'Draw';
     title.textContent = `By ${drawReasonText(status.reason)}`;
   }
+  renderResultFacts(status.kind === 'checkmate' ? status.winner : null);
   resultEl.hidden = false;
+}
+
+/** The result card's picture (the winner's king, yours laid down when you lost, both after a draw)
+ *  and its numbers: how many moves, and the pieces each side took. */
+function renderResultFacts(winner: Color | null): void {
+  const mine = mySide();
+  const lost = !!winner && !!mine && winner !== mine;
+  resultEl.classList.toggle('is-lost', lost);
+  resultEl.classList.toggle('is-draw', !winner);
+  const kings: Color[] = winner ? [lost ? mine! : winner] : ['w', 'b'];
+  resultEl.querySelector('.result-crest')!.replaceChildren(...kings.map((color) => pieceEl({ type: 'k', color })));
+  const took = (c: Color) => ui.records.filter((r) => r.color === c && r.move.captured).length;
+  const facts: [string, string][] = [
+    ['Moves', String(Math.ceil(ui.records.length / 2))],
+    ['White took', String(took('w'))],
+    ['Black took', String(took('b'))],
+  ];
+  resultEl.querySelector('.result-facts')!.replaceChildren(
+    ...facts.map(([name, value]) => {
+      const box = document.createElement('div');
+      const dt = document.createElement('dt');
+      dt.textContent = name;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      box.append(dt, dd);
+      return box;
+    }),
+  );
 }
 
 /** The result card's line in a bot game: the XP, or why there was no win bonus. */
@@ -2070,7 +2102,7 @@ function openTabFor(tab: string): void {
 
 let stopMenuFall: () => void = () => {};
 
-// The coach's cards (welcome, rank) sit on the menus' backdrop, pieces drifting down, not on the board.
+// The coach's cards (welcome, rank) sit on the menus' backdrop, dust in the light, not on the board.
 new MutationObserver(() => {
   for (const p of document.querySelectorAll<HTMLElement>('.coach-panel:not(.has-fall)')) {
     p.classList.add('has-fall');
